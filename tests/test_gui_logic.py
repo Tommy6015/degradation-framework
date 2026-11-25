@@ -25,12 +25,28 @@ def folder(tmp_path, image):
 def test_menu_groups_by_scope():
     groups = logic.menu()
     assert ("Fog (Clear2Fog)", "fog") in groups["global"] and ("Noise (tests only)", "test_noise") in groups["global"]
-    assert groups["local"] == [("Context (tests only)", "test_context")]
+    assert set(groups["local"]) == {("Context (tests only)", "test_context"), ("Raindrops on the lens", "raindrop")}
     assert list(groups) == ["global", "local"]
 
 
 def test_menu_has_every_scope_even_without_degradations():
     assert logic.menu(["fog"]) == {"global": [("Fog (Clear2Fog)", "fog")], "local": []}
+
+
+def test_seed_box_only_for_degradations_with_randomness():
+    assert not logic.uses_seed("fog") and logic.uses_seed("raindrop") and logic.uses_seed("test_noise")
+    assert not logic.uses_seed(None)
+
+
+def test_table_rows_from_the_gui():
+    """Rows just added in the GUI are empty: they are dropped; the rest is checked as usual."""
+    assert logic.table_rows([[0.3, 0.4, 0.2], [None, None, None], ["", " ", float("nan")]]) == [[0.3, 0.4, 0.2]]
+    assert logic.table_rows({"data": [[0.1, 0.2, 0.3]], "headers": ["x", "y", "size"]}) == [[0.1, 0.2, 0.3]]
+    assert logic.resolve("raindrop", {"spots": [[0.3, 0.4, 0.2], [None, None, None]]}) == {"spots": [[0.3, 0.4, 0.2]]}
+    with pytest.raises(ValueError, match="raindrop.spots: row 1: y"):
+        logic.resolve("raindrop", {"spots": [[0.3, 1.4, 0.2]]})
+    with pytest.raises(ValueError, match="at least 1 row"):
+        logic.resolve("raindrop", {"spots": [[None, None, None]]})
 
 
 def test_new_degradation_appears_in_the_menu(monkeypatch):
@@ -148,3 +164,25 @@ def test_fog_describes_its_record():
     assert Fog.describe(average) == ("depth: Depth Pro, median 9.5 m; "
                                      "light: no sky, average of the input images [0.7, 0.75, 0.8] (3 with sky)")
     json.dumps(lidar)  # what the pipeline records must be JSON
+
+
+def test_preview_and_generate_with_a_mask_and_a_seed(tmp_path, folder, monkeypatch):
+    """A degradation's extra output (here a mask) is shown in the preview and written next
+    to each result; another seed gives other results, the same seed the same ones."""
+
+    class NoisyMask(Degradation):
+        name, label, scope = "noisy_mask_for_test", "Noisy mask (test)", "local"
+
+        def apply(self, image, rng, context):
+            noise = rng.random(image.shape[:2]) > 0.5
+            context.outputs["mask"] = (noise * 255).astype(np.uint8)
+            return np.where(noise[..., None], 1 - image, image)
+
+    monkeypatch.setitem(registry._REGISTRY, NoisyMask.name, NoisyMask)
+    done = logic.generate(NoisyMask.name, {}, str(folder), str(tmp_path / "out"), seed=5)
+    assert done.rows[2][1] == "sub/c.png + sub/c_mask.png"
+    shown = logic.preview(NoisyMask.name, {}, str(folder), "sub/c.png", seed=5)
+    np.testing.assert_array_equal(shown.extras["mask"], np.asarray(Image.open(tmp_path / "out" / "sub" / "c_mask.png")))
+    np.testing.assert_array_equal(to_uint8(shown.result), np.asarray(Image.open(tmp_path / "out" / "sub" / "c.png")))
+    other = logic.preview(NoisyMask.name, {}, str(folder), "sub/c.png", seed=6)
+    assert not np.array_equal(other.extras["mask"], shown.extras["mask"])

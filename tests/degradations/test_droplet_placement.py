@@ -3,18 +3,15 @@ the droplet's centroid is put exactly at the requested position.
 
 Quick tests: placement.place_mask on synthetic shapes (numpy only).
 Slow tests: the real droplet network through PlacedDropletGenerator in
-scripts/contamination_examples.py (GPU, weights from third_party/weights.yaml).
+degradation_fw/degradations/lens/raindrop.py, which scripts/contamination_examples.py
+uses too (GPU, weights from third_party/weights.yaml).
 """
-
-import importlib.util
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from degradation_fw.degradations.lens.placement import place_mask, shape_pixels, target_px
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "contamination_examples.py"
 
 
 def blob(side: int, centres, radius: float) -> np.ndarray:
@@ -99,26 +96,25 @@ def test_network_edge_is_reported():
 
 @pytest.fixture(scope="module")
 def script():
-    pytest.importorskip("torch")
-    pytest.importorskip("cv2")
-    from degradation_fw.core.weights import missing_weights
+    """degradations/lens/raindrop.py, or skip if it cannot run here (named `script` because
+    scripts/contamination_examples.py runs the same code)."""
+    from degradation_fw.degradations.lens import raindrop
 
-    reason = missing_weights(["contamination_droplet"])
+    reason = raindrop.Raindrop.unavailable_reason()
     if reason:
         pytest.skip(reason)
-    spec = importlib.util.spec_from_file_location("contamination_examples", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return raindrop
 
 
 @pytest.fixture(scope="module")
 def generator(script):
-    return script.PlacedDropletGenerator(str(script.weight_path("contamination_droplet")))
+    from degradation_fw.core.weights import weight_path
+
+    return script.placed_generator_class()(str(weight_path("contamination_droplet")))
 
 
 def seeded(script, seed):
-    script.set_seed(seed)  # random, numpy and torch, as the script does before every image
+    script.set_seed(seed)  # random, numpy and torch, as before every image
 
 
 @pytest.mark.slow
@@ -183,7 +179,9 @@ def test_small_size_retries_until_there_is_a_droplet(script, generator):
         assert shape_pixels(canvas, script.MASK_THRESHOLD).any()
         attempts.append(generator.last_placement["attempts"])
     assert max(attempts) > 1  # the retry was needed at least once
-    tiny = script.PlacedDropletGenerator(str(script.weight_path("contamination_droplet")), attempts=1)
+    from degradation_fw.core.weights import weight_path
+
+    tiny = script.placed_generator_class()(str(weight_path("contamination_droplet")), attempts=1)
     with pytest.raises(RuntimeError, match="no droplet"):
         for seed in range(50):  # some seed among these draws nothing at SIZE 0.01 on the first try
             seeded(script, seed)

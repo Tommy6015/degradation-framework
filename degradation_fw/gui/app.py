@@ -19,7 +19,7 @@ import gradio as gr
 from ..core import registry
 from ..core.base import SCOPES
 from ..core.io import to_uint8
-from ..core.params import Bool, Choice, Float, Folder, Int, Param
+from ..core.params import Bool, Choice, Float, Folder, Int, Param, Table
 from . import logic
 
 # A native "choose folder" dialog. It runs in its own process: tkinter is not made for
@@ -63,6 +63,14 @@ def _control(spec: Param, key: str):
             box = gr.Textbox(value=spec.default, label=label, info=info, scale=6)
             browse = gr.Button("Browse…", scale=1, min_width=100)
         return box, browse
+    if isinstance(spec, Table):  # one row per item (e.g. per raindrop); rows can be added and removed
+        table = gr.Dataframe(value=[list(row) for row in spec.default], headers=list(spec.columns),
+                             datatype="number", column_count=len(spec.columns), type="array", interactive=True,
+                             label=label, show_label=True)
+        hint = "Add or remove a row: click a cell and open its menu (⋮): *Add row below*, *Delete row*. " \
+               "Empty rows are ignored."
+        gr.Markdown(f"{info}<br>{hint}" if info else hint)
+        return table, None
     raise TypeError(f"No GUI control for {type(spec).__name__}")
 
 
@@ -109,6 +117,9 @@ def build_app() -> gr.Blocks:
                         if browse is not None:
                             browse.click(lambda v, t=spec.label or key: pick_folder(v, t), box, box)
                     layout.append((name, keys))
+        seed = gr.Number(value=logic.SEED, precision=0, minimum=0, maximum=2**32 - 1, label="Seed",
+                         info="Same seed, same results. Each image gets its own seed from this one and its path.",
+                         visible=logic.uses_seed(first))
 
         # ---- 6: preview -----------------------------------------------------------
         with gr.Row(equal_height=True):
@@ -117,6 +128,7 @@ def build_app() -> gr.Blocks:
         with gr.Row():
             original = gr.Image(label="Original", type="numpy", interactive=False)
             result = gr.Image(label="Result", type="numpy", interactive=False, format="png")
+            mask = gr.Image(label="Mask", type="numpy", interactive=False, format="png", visible=False)
         preview_msg = gr.Markdown()
 
         # ---- 7: generate ------------------------------------------------------------
@@ -147,34 +159,36 @@ def build_app() -> gr.Blocks:
             name = options[0][1] if options else None
             message = (logic.check_degradation(name).markdown() if name
                        else f"No {chosen} degradation is available yet.")
-            return (gr.update(choices=options, value=name), message,
+            return (gr.update(choices=options, value=name), message, gr.update(visible=logic.uses_seed(name)),
                     *[gr.update(visible=n == name) for n in panels])
 
         def on_degradation(name):
-            return (logic.check_degradation(name).markdown() if name else "",
+            return (logic.check_degradation(name).markdown() if name else "", gr.update(visible=logic.uses_seed(name)),
                     *[gr.update(visible=n == name) for n in panels])
 
-        def on_preview(name, folder, relative, *values):
+        def on_preview(name, folder, relative, seed_value, *values):
             if not logic.check_degradation(name).ok:
                 raise gr.Error(logic.check_degradation(name).message)
             if not relative:
                 raise gr.Error("Choose an input folder with images first.")
             try:
-                shown = logic.preview(name, params_of(name, values), folder, relative)
-            except (ValueError, FileNotFoundError) as e:
+                shown = logic.preview(name, params_of(name, values), folder, relative, seed=seed_value or 0)
+            except (ValueError, FileNotFoundError, RuntimeError) as e:
                 raise gr.Error(str(e)) from None
+            extra = shown.extras.get("mask")
             return (to_uint8(shown.original), to_uint8(shown.result),
+                    gr.update(value=extra, visible=extra is not None),
                     f"{relative}: {shown.notes} ({shown.seconds:.1f} s)")
 
-        def on_generate(name, folder, output, *values, progress=gr.Progress()):
+        def on_generate(name, folder, output, seed_value, *values, progress=gr.Progress()):
             if not logic.check_degradation(name).ok:
                 raise gr.Error(logic.check_degradation(name).message)
             try:
                 params = params_of(name, values)
                 progress(0, desc="Starting (the model loads at the first image)…")
-                done = logic.generate(name, params, folder, output,
+                done = logic.generate(name, params, folder, output, seed=seed_value or 0,
                                       progress=lambda i, n, f: progress(i / n, desc=f"{i} / {n}: {f.name}"))
-            except (ValueError, FileNotFoundError) as e:
+            except (ValueError, FileNotFoundError, RuntimeError) as e:
                 raise gr.Error(str(e)) from None
             return done.summary(), gr.update(value=done.rows, visible=True)
 
@@ -186,10 +200,11 @@ def build_app() -> gr.Blocks:
             event(on_output, [out_dir, in_dir], out_msg)
         out_browse.click(lambda v: pick_folder(v, "Output folder"), out_dir, out_dir).then(
             on_output, [out_dir, in_dir], out_msg)
-        scope.change(on_scope, scope, [degradation, deg_msg, *panels.values()])
-        degradation.change(on_degradation, degradation, [deg_msg, *panels.values()])
-        preview_btn.click(on_preview, [degradation, in_dir, pick, *controls], [original, result, preview_msg])
-        generate_btn.click(on_generate, [degradation, in_dir, out_dir, *controls], [summary, table])
+        scope.change(on_scope, scope, [degradation, deg_msg, seed, *panels.values()])
+        degradation.change(on_degradation, degradation, [deg_msg, seed, *panels.values()])
+        preview_btn.click(on_preview, [degradation, in_dir, pick, seed, *controls],
+                          [original, result, mask, preview_msg])
+        generate_btn.click(on_generate, [degradation, in_dir, out_dir, seed, *controls], [summary, table])
 
     return app
 

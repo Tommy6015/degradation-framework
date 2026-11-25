@@ -185,3 +185,78 @@ def test_folder_param(tmp_path):
     (tmp_path / "a.png").write_bytes(b"")
     with pytest.raises(ValueError, match="folder not found"):  # a file is not a folder
         spec.validate(str(tmp_path / "a.png"))
+
+
+# ---- rows of numbers (Table) and extra outputs such as masks (decision 0011) ----------
+def test_table_param():
+    from degradation_fw.core.params import Table
+
+    spec = Table(default=((0.5, 0.5, 0.2),), columns=("x", "y", "size"), min=(0, 0, 0), max=(1, 1, 1),
+                 open_min=(False, False, True))
+    assert spec.validate(spec.default) == [[0.5, 0.5, 0.2]]
+    assert spec.validate([[0, 1, 1], ("0.3", 0.4, 0.2)]) == [[0.0, 1.0, 1.0], [0.3, 0.4, 0.2]]
+    for value, message in (([], "at least 1 row"), ([[0.3, 0.4]], "expected 3 numbers"),
+                           ([[0.3, 0.4, 0]], r"size = 0 not in \(0, 1\]"), ([[1.5, 0.4, 0.2]], r"x = 1.5 not in \[0, 1\]"),
+                           ([[0.1, 0.2, 0.3], [0.5, "a", 0.1]], "row 2: expected numbers"),
+                           ([[float("nan"), 0.4, 0.2]], "x = nan")):
+        with pytest.raises(ValueError, match=message):
+            spec.validate(value)
+
+
+class MaskForTests(Degradation):
+    """Darkens the image where the red channel is bright, and returns that area as its mask."""
+
+    name, label, scope = "mask_for_test", "Mask (test)", "local"
+
+    def apply(self, image, rng, context):
+        area = image[..., 0] > 0.5
+        context.outputs["mask"] = (area * 255).astype(np.uint8)
+        return np.where(area[..., None], image * 0.5, image)
+
+
+@pytest.fixture
+def mask_degradation(monkeypatch):
+    from degradation_fw.core import registry
+
+    monkeypatch.setitem(registry._REGISTRY, MaskForTests.name, MaskForTests)
+    return MaskForTests.name
+
+
+def test_extra_outputs_are_saved_next_to_the_result(tmp_path, image, mask_degradation):
+    src = tmp_path / "in"
+    save_image(image, src / "a.png")
+    save_image(image, src / "sub" / "b.jpg")
+    outs = Pipeline([Step(mask_degradation)], seed=0).run_folder(src, tmp_path / "out")
+    for out, source in zip(outs, (src / "a.png", src / "sub" / "b.jpg")):
+        mask_file = out.with_name(f"{out.stem}_mask.png")
+        expected = ((load_image(source)[..., 0] > 0.5) * 255).astype(np.uint8)
+        np.testing.assert_array_equal(np.asarray(Image.open(mask_file)), expected)
+        meta = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+        assert meta["steps"][0]["outputs"] == {"mask": mask_file.name}
+
+
+def test_same_output_name_of_two_steps_gets_a_number(tmp_path, image, mask_degradation):
+    save_image(image, tmp_path / "a.png")
+    meta = Pipeline([Step(mask_degradation), Step("test_noise", {"sigma": 0.0}), Step(mask_degradation)],
+                    seed=0).run_file(tmp_path / "a.png", tmp_path / "out" / "a.png")
+    assert [s.get("outputs") for s in meta["steps"]] == [{"mask": "a_mask.png"}, None, {"mask_3": "a_mask_3.png"}]
+    assert (tmp_path / "out" / "a_mask.png").is_file() and (tmp_path / "out" / "a_mask_3.png").is_file()
+
+
+def test_run_returns_outputs_only_when_asked(image, mask_degradation):
+    out, meta = Pipeline([Step(mask_degradation)], seed=0).run(image)
+    assert "outputs" not in meta["steps"][0]
+    extras = {}
+    Pipeline([Step(mask_degradation)], seed=0).run(image, outputs=extras)
+    assert list(extras) == ["mask"] and extras["mask"][0] == 0 and extras["mask"][1].dtype == np.uint8
+
+
+def test_save_extra(tmp_path):
+    from degradation_fw.core.io import save_extra
+
+    save_extra(np.array([[0.0, 0.5], [1.0, 0.25]], np.float32), tmp_path / "f.png")
+    assert np.asarray(Image.open(tmp_path / "f.png")).tolist() == [[0, 128], [255, 64]]
+    rgb = np.zeros((2, 2, 3), np.uint8)
+    rgb[0, 0] = (255, 10, 0)
+    save_extra(rgb, tmp_path / "c.png")
+    np.testing.assert_array_equal(np.asarray(Image.open(tmp_path / "c.png")), rgb)

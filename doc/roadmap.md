@@ -67,8 +67,8 @@ flowchart TB
     classDef data fill:#E3F2FD,stroke:#1E88E5,color:#0D2A4A
     classDef ext fill:#FFFFFF,stroke:#616161,color:#212121,stroke-dasharray:2 2
     class core,fog done
-    class cfg,prev,lens,img,meta wip
-    class glob,occ,ann,mask,plaus,det,fw,dsa,other planned
+    class cfg,prev,lens,img,meta,mask wip
+    class glob,occ,ann,plaus,det,fw,dsa,other planned
     class tum,folder data
     class sm ext
 ```
@@ -87,12 +87,12 @@ flowchart TB
 | 预览 | 生成整个数据集之前看效果 | F7 | 新界面（全英文）：选文件夹、全局 / 局部、参数、预览、生成；现在有雾，雨滴接入后自动出现（M7） |
 | 雾 | Clear2Fog：单目景深 + 大气散射模型；有 LiDAR 时用点云校正景深的尺度 | F3 | 已完成（M1）；LiDAR 校正 11-24（[决策 0008](decisions/0008-fog-lidar-depth-scale.md)） |
 | 雪、曝光、模糊 | 其余全局退化 | F3 | 计划中（M5） |
-| 脏污、水滴 | 镜头污染：不透明 / 半透明污渍、水滴 | F3 | 代码已引入，接入进行中（M4） |
+| 脏污、水滴 | 镜头污染：不透明 / 半透明污渍、水滴 | F3 | 雨滴已接入（带 mask，2026-11-25）；不透明 / 半透明污渍只在脚本里（M4） |
 | 遮挡 | 局部退化 | F3 | 计划中（M4） |
 | 退化图像 / 序列 | 输出的退化数据；序列要在时间上一致 | F6、F8 | 图像 ✅；序列 ❌ |
 | 原有标注 | 跟着退化后的图像一起导出 | F8 | 计划中（M6） |
 | 退化元数据 | 每张图的类型、强度、参数、种子 | F8、F9 | 参数和种子 ✅；强度 ❌ |
-| mask | 局部退化影响到的区域 | F8 | 计划中（M3、M4） |
+| mask | 局部退化影响到的区域 | F8 | 雨滴已输出 mask（[决策 0011](decisions/0011-extra-outputs-masks.md)）；数据集导出时的格式待定（M6） |
 | 合理性、可用性 | 生成的退化是否可信、是否可用于自我监测 | E1、E2 | 计划中（M8） |
 | 目标检测影响分析 | 一种目标检测方法在不同退化、不同强度下的表现 | E4 | 计划中（M9） |
 | 框架评估 | 对照需求逐条核对 | E3 | 计划中（M10） |
@@ -106,7 +106,7 @@ flowchart TB
 | M1 | 雾 | Clear2Fog 适配器和 `degfw fog`；float32 与原版逐像素一致，`--fp16` 快约 20 倍 | F3 | ✅ 2026-11-19 |
 | M2 | 工程结构 | 第三方代码约定、`degfw run` / `degfw weights`、测试拆分和回归测试；修复 EXIF 方向、批量种子、同名覆盖 | N1、N2、F9 | ✅ 2026-11-19 |
 | M3 | 接口扩展 | 退化可以输出 mask、一张图出多个版本、拿到来源和整批信息（✅ 2026-11-25，[决策 0010](decisions/0010-context-one-fog-code.md)）、序列内保持一致、强度等级；两条输出路径统一（雾的代码已统一，结果相同；输出格式还不同） | F4、F6、F8 | ⏳ 进行中 |
-| M4 | 局部退化 | 脏污、水滴接入框架（带 mask）；遮挡 | F3、F8 | 计划中 |
+| M4 | 局部退化 | 脏污、水滴接入框架（带 mask）；遮挡 | F3、F8 | ⏳ 进行中：雨滴 ✅ 2026-11-25（带 mask，界面可用）；大小精确化待做 |
 | M5 | 全局退化 | 雪、曝光不良、模糊；每种退化的强度等级表 | F3、F4 | 计划中 |
 | M6 | 数据集接口 | 数据集适配器接口（图像、序列、标注的统一表示，标注按原格式导出）；第一个适配器 TUMTraf A9 作为示例；按子集选择；导出带标注的退化数据集 | F1、F2、F8、F10、N1 | 计划中 |
 | M7 | 预览 | 更新 Gradio 界面：选图片、退化、强度，对比预览 | F7 | ⏳ 进行中：新界面带雾已可用（2026-11-25）；雨滴、强度对比待做 |
@@ -132,7 +132,8 @@ flowchart TB
 1. **选哪些退化、各用什么方法，理由是什么**（D2、F3）→ 决策 0006。
    候选方法：本机 GitHub 文件夹里的 `Rain-Generation-Python`（雨）、`fog_simulation-SFSU_synthetic`（另一种合成雾）、
    `physical_lens_soiling`（基于物理仿真的镜头脏污），以及已经引入的 Clear2Fog 和 camera_contamination_simulation。
-2. **接口怎么扩展**（M3：mask、一张图多个版本、序列一致性、强度等级、统一输出路径）→ 决策 0007。
+2. **接口怎么扩展**（M3：一张图多个版本、序列一致性、强度等级、统一输出路径）→ 决策 0007。
+   mask 的输出已经定了：[决策 0011](decisions/0011-extra-outputs-masks.md)。
    来源和整批信息已经定了：[决策 0010](decisions/0010-context-one-fog-code.md)。
 3. **雾的大气光在没有天空时怎么定**（M3，F6、F9）：现在没有天空的图，用同一批里有天空的图的平均值
    （`degfw fog` 和 `degfw run fog` 一样，[决策 0010](decisions/0010-context-one-fog-code.md)）。路侧相机常常拍不到天空，结果就会取决于同一批里还有哪些图，序列里也可能逐帧跳变。

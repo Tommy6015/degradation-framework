@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph L3["Adapters degradations/"]
         fog["weather/<br/>fog.py"]
-        lens["lens/<br/>placement.py"]
+        lens["lens/<br/>raindrop.py<br/>placement.py"]
     end
 
     subgraph L5["Dataset readers datasets/"]
@@ -80,7 +80,8 @@ Labels on the arrows: «use» = calls / inherits from the layer below; «import�
   only its own degradation is marked unavailable (`degfw list` gives the reason); nothing else is affected.
 - The **entry layer** contains no code for specific degradations: `degfw run <name>` works for every degradation; a degradation that needs its own command registers it itself (e.g. `degfw fog`).
 - **Dataset readers** `datasets/`: turn a dataset's files and calibration into the framework's common form (e.g. `LidarView` in `core/lidar.py`). For now only TUMTraf point clouds and calibration, used by `degfw fog --lidar` ([decision 0008](decisions/0008-fog-lidar-depth-scale.md)); the dataset adapter interface of M6 will also go here.
-- Lens contamination can currently only be run through `scripts/contamination_examples.py`; it is not integrated into the framework yet. The exact placement of water drops ([decision 0009](decisions/0009-droplet-exact-placement.md)) is already in the framework (`degradations/lens/placement.py`), to be reused then.
+- Raindrops are integrated into the framework (`degradations/lens/raindrop.py`; exact placement in `placement.py`, [decision 0009](decisions/0009-droplet-exact-placement.md)).
+  The water drops of the contamination script `scripts/contamination_examples.py` call the same code; opaque and semi-transparent soiling still run only in that script.
 
 ### Dependencies of each module
 
@@ -92,17 +93,18 @@ Labels on the arrows: «use» = calls / inherits from the layer below; «import�
 | `__main__.py` | cli | |
 | `cli.py` | core.registry, core.pipeline; when needed: core.weights, gui.app | |
 | `gui/app.py` | gui.logic, core.registry, core.base, core.io, core.params | GUI layout; needs gradio |
-| `gui/logic.py` | core.registry, core.base, core.io, core.pipeline | What the GUI does (menu, folder checks, preview, generation); no gradio needed |
+| `gui/logic.py` | core.registry, core.base, core.io, core.params, core.pipeline | What the GUI does (menu, folder checks, preview, generation); no gradio needed |
 | `core/pipeline.py` | core.registry, core.io, core.context | |
 | `core/registry.py` | core.base; at the first lookup: degradations | |
 | `core/base.py` | core.params, core.context; when needed: core.weights | |
 | `core/weights.py` | core.paths | Reads `third_party/weights.yaml` |
 | `core/io.py`, `core/params.py`, `core/paths.py`, `core/lidar.py`, `core/context.py` | none | |
 | `datasets/tumtraf.py` | core.lidar | Reads TUMTraf OpenLABEL labels and point cloud file names |
-| `degradations/__init__.py` | weather.fog | Importing registers them |
+| `degradations/__init__.py` | weather.fog, lens.raindrop | Importing registers them, in the order of the light's path |
 | `degradations/weather/fog.py` | core.base, core.params, core.registry, core.io, core.paths, core.weights, core.lidar; when needed: Clear2Fog, datasets.tumtraf | |
+| `degradations/lens/raindrop.py` | core.base, core.io, core.params, core.paths, core.registry, core.weights, degradations.lens.placement; when needed: camera_contamination_simulation | Raindrops; outputs the result and a mask |
 | `degradations/lens/placement.py` | none | Exact placement of water drops, numpy only |
-| `scripts/contamination_examples.py` | core.paths, core.weights, degradations.lens.placement; camera_contamination_simulation | |
+| `scripts/contamination_examples.py` | core.paths, core.weights, degradations.lens.raindrop; camera_contamination_simulation | Water drops: the same code as the framework |
 
 To check: `grep -rnE "^\s*from (\.|degradation_fw)" degradation_fw scripts`
 
@@ -132,6 +134,10 @@ classDiagram
         «param» lidar: Folder
     }
     Degradation <|-- Fog
+    class Raindrop {
+        «param» spots: Table
+    }
+    Degradation <|-- Raindrop
 
     class Context {
         <<dataclass>>
@@ -139,6 +145,7 @@ classDiagram
         +batch: tuple
         +shared: dict
         +info: dict
+        +outputs: dict
     }
     Degradation ..> Context : apply()
 
@@ -153,6 +160,7 @@ classDiagram
     Param <|-- Choice
     Param <|-- Bool
     Param <|-- Folder
+    Param <|-- Table
     Degradation "1" o-- "*" Param : params
 
     class Pipeline {
@@ -360,6 +368,8 @@ data/input/                     outputs/run1/
 ```
 
 - The output keeps the input's subfolder structure; images with the same stem in one folder (`a.jpg` and `a.png`) become `a.png` and `a_2.png` ([decision 0005](decisions/0005-output-name-collisions.md)).
+- Degradations with extra outputs (the raindrop's mask) also write `<name>_mask.png` next to each result, e.g. `cam1/0001_mask.png`;
+  the file names are listed under the step's `outputs` in the `.json` ([decision 0011](decisions/0011-extra-outputs-masks.md)).
 - The `.json` next to each image holds everything needed to redo it. With seed 0 in the configuration, the seed of `cam1/0001.jpg` is this value:
 
 ```json
@@ -421,7 +431,8 @@ Fields of `fog_run.json`:
 - **Only images: no object annotations, no sequences** (the fog can additionally read TUMTraf point clouds and calibration, see 3.2): how sequences and annotations of various datasets are read through dataset adapters and exported together with the degraded images
   is part of M6 (first example TUMTraf A9);
   keeping degradations consistent across the frames of a sequence is part of M3 (see [roadmap.md](roadmap.md), F1, F6, F8 in [requirements.md](requirements.md)).
-- **A degradation can only output one image**: masks of lens contamination cannot be output yet; this is the interface question M3 has to decide first.
+- **One version per image only**: several results of one input with different parameters still need several runs; this is an M3 interface question (decision 0007).
+  Masks can be output now ([decision 0011](decisions/0011-extra-outputs-masks.md)).
 
 ## 5. Conventions across all modules
 
@@ -430,6 +441,7 @@ Fields of `fog_run.json`:
 | Images | `float32`, `H x W x 3`, RGB, `[0, 1]`; turned upright by EXIF when read, output carries no orientation tag | `core/io.py`, [decision 0004](decisions/0004-exif-orientation.md) |
 | Randomness | Degradations use only the `rng` passed in; one independent random stream per step; in folder runs each image's seed is derived from (seed, relative path) | `core/pipeline.py`, [decision 0003](decisions/0003-folder-seeds.md) |
 | Metadata | A `.json` of the same name next to each result: source, seed, full parameters and `info` of each step; `_2` for taken output names | `core/pipeline.py`, [decision 0005](decisions/0005-output-name-collisions.md) |
+| Extra outputs | Degradations put images such as masks into `context.outputs`; the framework saves them as `<name>_<key>.png` and lists them in the `.json` | `core/context.py`, `core/pipeline.py`, [decision 0011](decisions/0011-extra-outputs-masks.md) |
 | Context | Degradations get what is known besides the pixels through `context`: source file, the run's inputs, `shared` for the whole run; what they put in `context.info` goes into the `.json` | `core/context.py`, [decision 0010](decisions/0010-context-one-fog-code.md) |
 | Registration | Importing `degradations/__init__.py` registers the adapters; adapter modules load no heavy dependencies at the top | `core/registry.py`, `degradations/_template.py` |
 | Third-party code | Only the needed files are copied into `third_party/` and maintained only there; conventions for loading, dependency groups and the weights list | [decision 0001](decisions/0001-third-party-vendoring.md), [decision 0002](decisions/0002-third-party-integration.md) |

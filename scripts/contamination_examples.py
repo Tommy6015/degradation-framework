@@ -97,7 +97,8 @@ Notes:
   centre-cropped, and x, y stay positions in the image (see image_to_model_xy).
 - --square reproduces the earlier behaviour: centre-crop to a square and resize
   to 960x960 (opaque, semi-transparent) and 966x966 (droplet), as in the notebook.
-- The pixel parameters below (blur kernels, b_strength, F_C) were tuned for images
+- The droplet's pixel parameters (blur kernels, b_strength, F_C, in
+  degradation_fw/degradations/lens/raindrop.py) were tuned for images
   of about 960 px. On much larger or smaller images the edges look sharper or
   blurrier; F_C (in px) should be scaled with the image resolution, otherwise the
   droplet's ZoomIn/ZoomOut decision changes.
@@ -115,7 +116,7 @@ Notes:
   droplet's shape no longer depends on X Y, only on SIZE and the seed. A droplet may
   be put at the image edge (X or Y = 0 or 1); the part outside is cut off, and
   ZoomIn/ZoomOut is still judged by its full size. If the network draws no droplet
-  pixel (small SIZE), it is called again, up to DROPLET_ATTEMPTS times; seed.json
+  pixel (small SIZE), it is called again, up to 20 times (raindrop.ATTEMPTS); seed.json
   records per spot the centroid reached, the shift and the number of attempts
   (droplet_placements).
 - Semi-transparent soiling: result = image * (1 - a) + colour * a per pixel, with
@@ -131,7 +132,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 import secrets
 import time
 from pathlib import Path
@@ -142,11 +142,12 @@ import matplotlib
 matplotlib.use("Agg")  # save figures to files, no window needed
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 
 from degradation_fw.core.paths import use_third_party
 from degradation_fw.core.weights import weight_path
-from degradation_fw.degradations.lens.placement import place_mask, shape_pixels
+# Water droplets: the framework's raindrop code (also behind `degfw run raindrop` and the GUI),
+# so the same spots and seed give the same droplet image and mask everywhere
+from degradation_fw.degradations.lens.raindrop import as_unit, mask_u8, placed_generator_class, render, set_seed
 
 # The vendored code imports its own modules by top-level name (from noise import pnoise2)
 use_third_party("camera_contamination_simulation", modules=["contamination_simulation", "noise"])
@@ -157,9 +158,6 @@ from contamination_simulation import (  # noqa: E402
 )
 
 DROPLET_SIZE = 966  # size used in the original example (defisheyed WoodScape images)
-F_C = 380  # camera focal length in px used by the authors for WoodScape (see end of contamination_simulation.py)
-MASK_THRESHOLD = 0.5  # mask value from which a pixel counts as droplet (bounding box / ZoomIn-ZoomOut decision)
-DROPLET_ATTEMPTS = 20  # exact placement: network calls per spot until the shape has a droplet pixel
 GENERATORS = ("opaque", "semi", "droplet")
 
 # Default spots [x, y, size], used when an option is given without numbers (e.g. just
@@ -188,44 +186,6 @@ SEMI_SCALES = [10, 1000]  # default for --semi-scale: one result per noise scale
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 
-class PlacedDropletGenerator(DropletGenerator):
-    """DropletGenerator whose network only draws the shape; the droplet is put exactly at (x, y)
-    (--droplet-placement exact, decision 0009).
-
-    simulate_droplet() gets its mask from generate_mask(); overriding that method is the only
-    change, so everything after it (splitting into droplets, ZoomIn/ZoomOut, refraction,
-    blending) is the original code. The network is always asked for a droplet in the centre
-    of the max(H, W) square, so the shape is complete; then the shape is moved so that the
-    centroid of its droplet pixels lies on (x, y) (degradation_fw/degradations/lens/placement.py).
-    Several separate pieces move together. If the network draws no droplet pixel, it is
-    called again (the random numbers continue, so the result stays reproducible), up to
-    DROPLET_ATTEMPTS times."""
-
-    def __init__(self, model_path: str, threshold: float = MASK_THRESHOLD, attempts: int = DROPLET_ATTEMPTS):
-        super().__init__(model_path=model_path)
-        self.threshold, self.attempts = threshold, attempts
-        self.last_placement: dict | None = None  # filled by every generate_mask call
-
-    def generate_mask(self, x, y, size, blur_kernel_size, blur_sigma, height=None, width=None, return_square=False):
-        side = max(height, width)
-        for attempt in range(1, self.attempts + 1):
-            shape = super().generate_mask(0.5, 0.5, size, blur_kernel_size, blur_sigma, side, side)
-            if shape_pixels(shape, self.threshold).any():
-                break
-        else:
-            raise RuntimeError(f"--droplet {x:g} {y:g} {size:g}: the network drew no droplet in "
-                               f"{self.attempts} attempts; use a larger SIZE")  # fmt: skip
-        mask, canvas, top, left, info = place_mask(shape, x, y, height, width, self.threshold)
-        self.last_placement = {"spot": [x, y, size], **info, "attempts": attempt}
-        return (mask, canvas, top, left) if return_square else mask
-
-
-def set_seed(seed: int) -> None:
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-
-
 def parse_seed(value: str) -> int | None:
     """--seed: an integer (fixed) or 'random' (returned as None)."""
     if value.lower() == "random":
@@ -242,12 +202,6 @@ def parse_seed(value: str) -> int | None:
 def draw_seed() -> int:
     # Not from random / np.random: those are re-seeded before every generator call.
     return secrets.randbelow(2**31)
-
-
-def as_unit(mask: np.ndarray) -> np.ndarray:
-    """Mask as float32 in 0..1 (opaque/semi return float 0..1, droplet returns uint8 0..255)."""
-    m = mask.astype(np.float32)
-    return m / 255.0 if np.issubdtype(mask.dtype, np.integer) else m
 
 
 def spot_colour(own: tuple, gamma: float) -> dict | None:
@@ -309,10 +263,7 @@ def save_rgb(path: Path, img: np.ndarray) -> None:
 
 
 def save_mask(path: Path, mask: np.ndarray) -> None:
-    m = mask.astype(np.float32)
-    if m.max() > 1.0:
-        m = m / 255.0
-    write_png(path, (np.clip(m, 0, 1) * 255).astype(np.uint8))
+    write_png(path, mask_u8(mask))
 
 
 def collect_images(inputs: list[Path], recursive: bool) -> list[Path]:
@@ -411,30 +362,20 @@ def process_image(path: Path, out: Path, args: argparse.Namespace, generators: d
     # 3. Water droplets. The network mask of one spot can contain several separate
     #    droplets; each is judged ZoomIn/ZoomOut by its own size.
     if args.droplet:
-        droplet = generators["droplet"]
-        cases = []
+        img, mask, records = render(img966, args.droplet, seed, generators["droplet"])
+        cases = [drop["case"] for record in records for drop in record["drops"]]
         placements.clear()
-
-        def apply_droplet(im, x, y, s):
-            out_img, m = droplet.simulate_droplet(
-                f_C=F_C, raw_img=im, x=x, y=y, size=s,
-                mask_blurr_gauss_kernel=41, blur_sigma=0, b_strength=0.001,
-                ib_gauss_kernel=201, blurr_roi_gauss_kernel=41, mood="black", mask_threshold=MASK_THRESHOLD,
-            )  # fmt: skip
-            cases.extend(d["case"] for d in droplet.last_droplets)
-            placed = getattr(droplet, "last_placement", None)
-            if placed is not None:  # exact placement
-                placements.append(placed)
-                if placed["attempts"] > 1:
-                    print(f"  droplet {x:g} {y:g} {s:g}: no droplet in the first network output, "
-                          f"took attempt {placed['attempts']}")  # fmt: skip
-                if placed["at_network_edge"]:
-                    print(f"  droplet {x:g} {y:g} {s:g}: the shape reaches the edge of the network's mask "
-                          f"and may be cut off there (SIZE large?)")  # fmt: skip
-            return out_img, m
-
-        set_seed(seed)
-        img, mask = apply_spots(img966, args.droplet, apply_droplet)
+        for record in records:
+            if "attempts" not in record:  # --droplet-placement network
+                continue
+            placements.append({k: v for k, v in record.items() if k != "drops"})
+            x, y, size = record["spot"]
+            if record["attempts"] > 1:
+                print(f"  droplet {x:g} {y:g} {size:g}: no droplet in the first network output, "
+                      f"took attempt {record['attempts']}")  # fmt: skip
+            if record["at_network_edge"]:
+                print(f"  droplet {x:g} {y:g} {size:g}: the shape reaches the edge of the network's mask "
+                      f"and may be cut off there (SIZE large?)")  # fmt: skip
         print(f"  droplet: {len(args.droplet)} spot(s) -> {len(cases)} droplet(s): "
               f"{cases.count('ZoomIn')} ZoomIn, {cases.count('ZoomOut')} ZoomOut")  # fmt: skip
         results.append(("droplet", img, mask))
@@ -641,7 +582,7 @@ def main() -> None:
     if args.droplet:
         model = str(weight_path("contamination_droplet"))
         exact = args.droplet_placement == "exact"
-        generators["droplet"] = PlacedDropletGenerator(model) if exact else DropletGenerator(model_path=model)
+        generators["droplet"] = placed_generator_class()(model) if exact else DropletGenerator(model_path=model)
 
     failed, seeds = [], {}
     for i, (path, out) in enumerate(zip(images, output_folders(images, args.out)), start=1):

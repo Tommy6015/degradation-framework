@@ -7,6 +7,8 @@ the same code and the same results as on the command line, a .png and a .json pe
 and the run's pipeline.yaml in the output folder (degfw apply -c that file repeats it).
 The preview computes one image exactly as the generation does: same seed, and the whole
 input folder as the run's images (the fog's average atmospheric light depends on it).
+Extra outputs of a degradation, e.g. a raindrop's mask, are shown in the preview and
+saved next to each result (<name>_mask.png).
 """
 
 from __future__ import annotations
@@ -23,10 +25,11 @@ import numpy as np
 from ..core import registry
 from ..core.base import SCOPES
 from ..core.io import IMAGE_EXTS, list_images, load_image
+from ..core.params import Table
 from ..core.pipeline import Pipeline, Step, image_seed
 
 SCOPE_LABELS = {"global": "Global (whole image)", "local": "Local (part of the image)"}
-SEED = 0  # the run's seed; per image: image_seed(SEED, relative path), as in degfw run --seed 0
+SEED = 0  # default seed of a run; per image: image_seed(seed, relative path), as in degfw run --seed
 
 
 @dataclass(frozen=True)
@@ -65,11 +68,31 @@ def check_degradation(name: str | None) -> Check:
     return Check("ok", registry.get(name).description or name)
 
 
+def uses_seed(name: str | None) -> bool:
+    """Whether the seed matters for this degradation (the GUI shows the seed box only then)."""
+    return bool(name) and not registry.get(name).deterministic
+
+
+def table_rows(value: Any) -> list[list[Any]]:
+    """The rows of a table control, without the empty ones (a row just added in the GUI).
+    Accepts a list of rows or gradio's {"data": rows, ...}."""
+    if isinstance(value, dict):
+        value = value.get("data", [])
+    rows = [] if value is None else [list(row) for row in value]
+
+    def empty(cell):
+        return cell is None or (isinstance(cell, str) and not cell.strip()) or (isinstance(cell, float) and cell != cell)
+
+    return [row for row in rows if not all(empty(cell) for cell in row)]
+
+
 def resolve(name: str, values: dict[str, Any]) -> dict[str, Any]:
     """The degradation's parameters from the controls' values, checked; ValueError with a
     readable message if one is out of range."""
+    deg = registry.get(name)
+    values = {k: table_rows(v) if isinstance(deg.params.get(k), Table) else v for k, v in values.items()}
     try:
-        return registry.get(name).resolve_params(values)
+        return deg.resolve_params(values)
     except (KeyError, ValueError) as e:
         raise ValueError(str(e.args[0])) from None
 
@@ -117,8 +140,8 @@ def relative_names(images: list[Path], folder: str) -> list[str]:
 
 
 # ---- preview and generation -----------------------------------------------------------
-def _pipeline(name: str, params: dict[str, Any]) -> Pipeline:
-    return Pipeline([Step(name, params)], seed=SEED)
+def _pipeline(name: str, params: dict[str, Any], seed: int) -> Pipeline:
+    return Pipeline([Step(name, params)], seed=int(seed))
 
 
 def describe(name: str, step_meta: dict[str, Any]) -> str:
@@ -132,11 +155,12 @@ class Preview:
     result: np.ndarray    # float32 RGB [0, 1]; to_uint8(result) is what generate() writes
     notes: str
     seconds: float
+    extras: dict[str, np.ndarray] = field(default_factory=dict)  # e.g. {"mask": ...}, as generate() saves them
 
 
-def preview(name: str, params: dict[str, Any], input_folder: str, relative: str) -> Preview:
-    """One input image as generate() makes it: same seed (from its relative path) and
-    the whole input folder as the run's images."""
+def preview(name: str, params: dict[str, Any], input_folder: str, relative: str, seed: int = SEED) -> Preview:
+    """One input image as generate() makes it: same seed (from the run's seed and its
+    relative path) and the whole input folder as the run's images."""
     images, check = scan_input(input_folder)
     if not check.ok:
         raise ValueError(check.message)
@@ -146,9 +170,11 @@ def preview(name: str, params: dict[str, Any], input_folder: str, relative: str)
         raise ValueError(f"Not an image of the input folder: {relative}")
     t = time.time()
     original = load_image(source)
-    result, meta = _pipeline(name, params).run(original, seed=image_seed(SEED, source.relative_to(root)),
-                                               source=source, batch=tuple(images))
-    return Preview(original, result, describe(name, meta["steps"][0]), time.time() - t)
+    extras: dict[str, tuple[int, np.ndarray]] = {}
+    result, meta = _pipeline(name, params, seed).run(original, seed=image_seed(int(seed), source.relative_to(root)),
+                                                     source=source, batch=tuple(images), outputs=extras)
+    return Preview(original, result, describe(name, meta["steps"][0]), time.time() - t,
+                   {key: extra for key, (_, extra) in extras.items()})
 
 
 @dataclass
@@ -163,7 +189,7 @@ class Generated:
 
 
 def generate(name: str, params: dict[str, Any], input_folder: str, output_folder: str,
-             progress: Callable[[int, int, Path], None] | None = None) -> Generated:
+             progress: Callable[[int, int, Path], None] | None = None, seed: int = SEED) -> Generated:
     """Degrade every image of the input folder into the output folder, as degfw run does."""
     images, check = scan_input(input_folder)
     if not check.ok:
@@ -172,7 +198,7 @@ def generate(name: str, params: dict[str, Any], input_folder: str, output_folder
     if not out_check.ok:
         raise ValueError(out_check.message)
     src, dst = Path(input_folder.strip()), Path(output_folder.strip())
-    pipeline = _pipeline(name, params)
+    pipeline = _pipeline(name, params, seed)
     t = time.time()
     dst.mkdir(parents=True, exist_ok=True)
     pipeline.save(dst / "pipeline.yaml")
@@ -180,6 +206,9 @@ def generate(name: str, params: dict[str, Any], input_folder: str, output_folder
     result = Generated(dst, seconds=time.time() - t)
     for out in outputs:
         meta = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
-        result.rows.append([Path(meta["source"]).relative_to(src).as_posix(), out.relative_to(dst).as_posix(),
+        extras = meta["steps"][0].get("outputs", {}).values()  # e.g. the mask, next to the result
+        written = " + ".join([out.relative_to(dst).as_posix(), *(out.with_name(n).relative_to(dst).as_posix()
+                                                                 for n in extras)])
+        result.rows.append([Path(meta["source"]).relative_to(src).as_posix(), written,
                             describe(name, meta["steps"][0])])
     return result

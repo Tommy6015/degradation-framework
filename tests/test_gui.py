@@ -39,7 +39,8 @@ def test_gui_text_is_english_only():
 def test_gui_lists_every_degradation_under_its_scope():
     labels = list(texts(build_app()))
     for expected in ("1 · Input folder", "2 · Output folder", "3 · Type of degradation", "4 · Degradation",
-                     "6 · Preview: image", "7 · Generate", "Visibility (m)  [5–2000]", "LiDAR folder (optional)"):
+                     "6 · Preview: image", "7 · Generate", "Visibility (m)  [5–2000]", "LiDAR folder (optional)",
+                     "Drops (one row each)", "Seed", "Mask"):
         assert expected in labels, expected
 
 

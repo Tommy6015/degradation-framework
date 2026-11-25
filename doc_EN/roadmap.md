@@ -67,8 +67,8 @@ flowchart TB
     classDef data fill:#E3F2FD,stroke:#1E88E5,color:#0D2A4A
     classDef ext fill:#FFFFFF,stroke:#616161,color:#212121,stroke-dasharray:2 2
     class core,fog done
-    class cfg,prev,lens,img,meta wip
-    class glob,occ,ann,mask,plaus,det,fw,dsa,other planned
+    class cfg,prev,lens,img,meta,mask wip
+    class glob,occ,ann,plaus,det,fw,dsa,other planned
     class tum,folder data
     class sm ext
 ```
@@ -87,12 +87,12 @@ white dotted box = user of the data outside the thesis. Solid arrow = working; d
 | Preview | See the effect before generating a whole dataset | F7 | New GUI (English): folders, global / local, parameters, preview, generation; fog now, raindrops appear once integrated (M7) |
 | Fog | Clear2Fog: monocular depth + atmospheric scattering model; with LiDAR, the point clouds correct the depth scale | F3 | Done (M1); LiDAR correction 11-24 ([decision 0008](decisions/0008-fog-lidar-depth-scale.md)) |
 | Snow, exposure, blur | The remaining global degradations | F3 | Planned (M5) |
-| Soiling, water drops | Lens contamination: opaque / semi-transparent soiling, water drops | F3 | Code vendored, integration in progress (M4) |
+| Soiling, water drops | Lens contamination: opaque / semi-transparent soiling, water drops | F3 | Raindrops integrated (with masks, 2026-11-25); opaque / semi-transparent soiling only in the script (M4) |
 | Occlusion | Local degradation | F3 | Planned (M4) |
 | Degraded images / sequences | The degraded output data; sequences must be temporally consistent | F6, F8 | Images ✅; sequences ❌ |
 | Original annotations | Exported together with the degraded images | F8 | Planned (M6) |
 | Degradation metadata | Type, intensity, parameters and seed of every image | F8, F9 | Parameters and seed ✅; intensity ❌ |
-| Masks | The area affected by a local degradation | F8 | Planned (M3, M4) |
+| Masks | The area affected by a local degradation | F8 | Raindrops output masks ([decision 0011](decisions/0011-extra-outputs-masks.md)); format for the dataset export to be decided (M6) |
 | Plausibility, usability | Are the generated degradations credible, can they be used for self-monitoring | E1, E2 | Planned (M8) |
 | Effect on object detection | How one object detection method performs under different degradations and intensities | E4 | Planned (M9) |
 | Framework evaluation | Check against the requirements one by one | E3 | Planned (M10) |
@@ -106,7 +106,7 @@ white dotted box = user of the data outside the thesis. Solid arrow = working; d
 | M1 | Fog | Clear2Fog adapter and `degfw fog`; float32 pixel-identical to the original, `--fp16` about 20x faster | F3 | ✅ 2026-11-19 |
 | M2 | Engineering structure | Third-party conventions, `degfw run` / `degfw weights`, split tests and regression tests; fixes for EXIF orientation, folder seeds, name collisions | N1, N2, F9 | ✅ 2026-11-19 |
 | M3 | Interface extension | Degradations can output masks, several versions per image, get source and batch information (✅ 2026-11-25, [decision 0010](decisions/0010-context-one-fog-code.md)), stay consistent within a sequence, have intensity levels; the two output paths unified (the fog code is unified and gives the same results; the output formats still differ) | F4, F6, F8 | ⏳ In progress |
-| M4 | Local degradations | Soiling and water drops integrated (with masks); occlusion | F3, F8 | Planned |
+| M4 | Local degradations | Soiling and water drops integrated (with masks); occlusion | F3, F8 | ⏳ In progress: raindrops ✅ 2026-11-25 (with masks, usable in the GUI); exact size to do |
 | M5 | Global degradations | Snow, poor exposure, blur; intensity level table for each degradation | F3, F4 | Planned |
 | M6 | Dataset interface | Dataset adapter interface (common representation of images, sequences, annotations; annotations exported in their original format); first adapter TUMTraf A9 as an example; subset selection; export of degraded datasets with annotations | F1, F2, F8, F10, N1 | Planned |
 | M7 | Preview | Update the Gradio UI: choose images, degradations, intensities; side-by-side preview | F7 | ⏳ In progress: new GUI with fog usable (2026-11-25); raindrops and comparing intensities to do |
@@ -132,7 +132,8 @@ The research and justification (D1, D2) are written into the thesis alongside th
 1. **Which degradations, which method for each, and why** (D2, F3) → decision 0006.
    Candidate methods: in the local GitHub folder `Rain-Generation-Python` (rain), `fog_simulation-SFSU_synthetic` (another synthetic fog),
    `physical_lens_soiling` (lens soiling by physics-based simulation), plus the already vendored Clear2Fog and camera_contamination_simulation.
-2. **How to extend the interface** (M3: masks, several versions per image, sequence consistency, intensity levels, unified output path) → decision 0007.
+2. **How to extend the interface** (M3: several versions per image, sequence consistency, intensity levels, unified output path) → decision 0007.
+   Mask output is settled: [decision 0011](decisions/0011-extra-outputs-masks.md).
    Source and batch information is settled: [decision 0010](decisions/0010-context-one-fog-code.md).
 3. **The fog's atmospheric light for images without sky** (M3, F6, F9): currently, images without sky use the average over the images of the same batch that have sky
    (the same in `degfw fog` and `degfw run fog`, [decision 0010](decisions/0010-context-one-fog-code.md)). Roadside cameras often see no sky, so the result depends on which other images are in the batch, and may jump from frame to frame within a sequence.

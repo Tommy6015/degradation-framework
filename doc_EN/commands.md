@@ -4,8 +4,9 @@ This file collects the commands used to test each feature from the command line,
 All commands are written for Windows PowerShell (the VS Code terminal) and are run from the repository root.
 The method details of each degradation are in [degradations/](degradations/); all options of the contamination script are in [scripts/README.md](../scripts/README.md), or run it with `--help`.
 
-> Lens contamination (water drops, opaque soiling, semi-transparent soiling) is not integrated into the framework yet; for now it runs separately with `scripts/contamination_examples.py`.
-> Once it is integrated (M4), the commands in section 5 will change.
+> Water drops (raindrops) are integrated into the framework: `degfw run raindrop`, configuration files and the GUI; usage in [degradations/raindrop.md](degradations/raindrop.md).
+> The contamination script in section 5 still works; its water drops use the same code as the framework, so the same positions, sizes and seed give exactly the same results.
+> Opaque and semi-transparent soiling are still script-only.
 
 ## 1. Preparation: enter the repository, set the paths
 
@@ -229,6 +230,9 @@ uv run python scripts/contamination_examples.py $drops --image $src --out "$out\
 - **Output:** `droplet.png` (the result) and `droplet_mask.png` (the area of all drops together).
   In `seed.json`, `droplet_placement` records which placement was used (`exact` / `network`);
   `droplet_placements` records for each drop the centroid reached (pixels), the shift, the number of network calls, and whether it touches the edge of the network's canvas.
+- **The same in the framework:** e.g. `uv run degfw run raindrop -i $src -o "$out\Raindrop\$tag" -p "spots=[[0.3, 0.4, 0.2], [0.7, 0.6, 0.15]]"`,
+  or Local in the GUI. Each result gets `<name>_mask.png`; each image's seed is recorded as `info.seed` in its `.json`;
+  given to the script as `--seed`, it gives pixel-identical `droplet.png` and `droplet_mask.png`.
 
 ### 5.3 Opaque soiling: `--opaque`
 
@@ -335,14 +339,18 @@ uv run --extra gui degfw gui
 - **Fill it in from top to bottom; all text is English:**
   1. **Input folder:** the folder with the input images, including the images in subfolders. Paste a path or click Browse…. When you leave the box, the number of images found is shown below it.
   2. **Output folder:** the folder for the results; not the input folder itself and not inside it. If it is not empty, a note says that results with the same names will be overwritten.
-  3. **Type of degradation:** Global acts on the whole image, e.g. fog; Local acts on a part of it, e.g. a raindrop on the lens (raindrops are being integrated).
-  4. **Degradation:** choose one degradation of this type.
-  5. **Parameters:** for fog Visibility (m), Half precision (fp16) and LiDAR folder (optional), as explained in section 4.
-  6. **Preview:** choose one input image and click Preview: original on the left, result on the right, and below a line saying where depth and atmospheric light came from.
+  3. **Type of degradation:** Global acts on the whole image, e.g. fog; Local acts on a part of it, e.g. a raindrop on the lens.
+  4. **Degradation:** choose one degradation of this type. Global has Fog (Clear2Fog), Local has Raindrops on the lens.
+  5. **Parameters:**
+     - **Fog:** Visibility (m), Half precision (fp16) and LiDAR folder (optional), as explained in section 4.
+     - **Raindrops:** a table, one row per drop, columns x, y, size, as explained in 5.1. To add or delete a row: click a cell, open its menu (⋮)
+       and choose *Add row below* or *Delete row*. Empty rows are ignored.
+     - **Seed:** shown only for degradations with randomness (raindrops). The same seed gives the same results; each image's seed is derived from it and the image's path.
+  6. **Preview:** choose one input image and click Preview: original on the left, result in the middle; for raindrops also the mask on the right. The line below is the image's record:
+     for fog where depth and atmospheric light came from, for raindrops how many drops, zoom-in or zoom-out, and the seed used.
   7. **Generate:** processes the whole input folder, with a progress bar. When done, it shows the time taken and one line per image.
-- **Exactly the same results as on the command line:** as with `degfw run fog`, a `.png` and a `.json` per image, plus one `pipeline.yaml` in the output folder.
+- **Exactly the same results as on the command line:** as with `degfw run`, a `.png` and a `.json` per image, for raindrops also `<name>_mask.png`, plus one `pipeline.yaml` in the output folder.
   To repeat the run: `uv run degfw apply -c "<output folder>\pipeline.yaml" -i <input folder> -o <another folder>`.
 - **The preview is pixel for pixel the generated image:** the preview also takes the whole input folder as the batch. Images without sky use the batch-average atmospheric light,
   so the first preview of such an image computes the whole batch first and takes longer.
-- **The first preview or generation loads Depth Pro first:** about 10 seconds.
-- **The seed is fixed at 0:** fog has no randomness.
+- **The first preview or generation loads the model first:** about 10 seconds for the fog's Depth Pro, about 1 second for the raindrop network.

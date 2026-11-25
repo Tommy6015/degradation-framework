@@ -202,6 +202,7 @@ class Fog(Degradation):
     description = ("Clear2Fog: Depth Pro monocular depth + atmospheric scattering model. "
                    "Lower visibility = denser fog.")
     scope = "global"
+    deterministic = True  # no randomness: the seed changes nothing
     requires_modules = MODULES
     requires_weights = WEIGHTS
     params = {

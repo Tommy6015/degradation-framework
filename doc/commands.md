@@ -4,8 +4,9 @@
 命令都是 Windows PowerShell（VS Code 的终端）的写法，在仓库根目录运行。
 各退化的方法细节见 [degradations/](degradations/)；污染脚本的全部选项见 [scripts/README.md](../scripts/README.md)，或运行时加 `--help`。
 
-> 镜头污染（水滴、不透明污渍、半透明污渍）还没接入框架，目前用 `scripts/contamination_examples.py` 单独运行。
-> 等它接入框架（M4），第 5 节的命令会变。
+> 水滴（雨滴）已经接入框架：`degfw run raindrop`、配置文件和界面都能用，用法见 [degradations/raindrop.md](degradations/raindrop.md)。
+> 第 5 节的污染脚本照样能用，水滴部分和框架用的是同一份代码，同样的位置、大小、种子，结果完全相同。
+> 不透明和半透明污渍还只能用脚本。
 
 ## 1. 准备：进入仓库，设置路径
 
@@ -229,6 +230,9 @@ uv run python scripts/contamination_examples.py $drops --image $src --out "$out\
 - **输出：** `droplet.png`（结果）和 `droplet_mask.png`（所有水滴合在一起的区域）。
   `seed.json` 里的 `droplet_placement` 记下用的是哪种放置方式（`exact` / `network`）；
   `droplet_placements` 里每块水滴记下实际质心（像素）、平移量、网络调用的次数，以及是否碰到网络画布的边缘。
+- **同样的事也能在框架里做：** 例如 `uv run degfw run raindrop -i $src -o "$out\Raindrop\$tag" -p "spots=[[0.3, 0.4, 0.2], [0.7, 0.6, 0.15]]"`，
+  或者在界面里选 Local。结果旁边有 `<名字>_mask.png`；每张图的种子记在 `.json` 的 `info.seed` 里，
+  拿它给脚本 `--seed`，得到的 `droplet.png` 和 `droplet_mask.png` 逐像素相同。
 
 ### 5.3 不透明污渍：`--opaque`
 
@@ -335,14 +339,18 @@ uv run --extra gui degfw gui
 - **按编号从上往下填，界面全是英文：**
   1. **Input folder：** 输入图片的文件夹，包括子文件夹里的图。可以粘贴路径，也可以点 Browse… 选。离开输入框后，下面会显示找到几张图。
   2. **Output folder：** 输出文件夹，不能是输入文件夹本身，也不能在它里面。不是空的时会提示：同名文件会被覆盖。
-  3. **Type of degradation：** Global 是作用在整张图上的退化，如雾；Local 是作用在局部的退化，如镜头上的雨滴，雨滴还在接入中。
-  4. **Degradation：** 在这一类里选一种退化。
-  5. **Parameters：** 雾的参数是 Visibility (m)、Half precision (fp16) 和 LiDAR folder (optional)，含义见第 4 节。
-  6. **Preview：** 从输入里选一张图，点 Preview：左边是原图，右边是结果，下面一行写景深和大气光是从哪来的。
+  3. **Type of degradation：** Global 是作用在整张图上的退化，如雾；Local 是作用在局部的退化，如镜头上的雨滴。
+  4. **Degradation：** 在这一类里选一种退化。Global 下是 Fog (Clear2Fog)，Local 下是 Raindrops on the lens。
+  5. **Parameters：**
+     - **雾：** Visibility (m)、Half precision (fp16) 和 LiDAR folder (optional)，含义见第 4 节。
+     - **雨滴：** 一张表，一行一滴水，三列是 x、y、size，含义见 5.1。加一行或删一行：点一个单元格，打开它的菜单（⋮），
+       选 *Add row below* 或 *Delete row*。空行会被忽略。
+     - **Seed：** 只在有随机性的退化（雨滴）下显示。同样的种子得到同样的结果；每张图的种子由它和图片的路径算出。
+  6. **Preview：** 从输入里选一张图，点 Preview：左边是原图，中间是结果；雨滴还会在右边显示 mask。下面一行写这张图的记录：
+     雾是景深和大气光从哪来，雨滴是几滴、放大型还是缩小型、用的种子。
   7. **Generate：** 处理整个输入文件夹，带进度条。完成后显示用时，每张图一行说明。
-- **结果和命令行完全一样：** 和 `degfw run fog` 一样，每张图一个 `.png` 加一个 `.json`，输出文件夹里另有一份 `pipeline.yaml`。
+- **结果和命令行完全一样：** 和 `degfw run` 一样，每张图一个 `.png` 加一个 `.json`，雨滴还有 `<名字>_mask.png`，输出文件夹里另有一份 `pipeline.yaml`。
   要重做一遍：`uv run degfw apply -c "<输出文件夹>\pipeline.yaml" -i <输入文件夹> -o <另一个文件夹>`。
 - **预览和正式生成的那张逐像素相同：** 预览也把整个输入文件夹当作同一批。没有天空的图要用整批的平均大气光，
   所以预览这样一张图时，第一次要先把整批算一遍，会慢一些。
-- **第一次预览或生成时要先加载 Depth Pro：** 约 10 秒。
-- **种子固定为 0：** 雾没有随机性。
+- **第一次预览或生成时要先加载模型：** 雾的 Depth Pro 约 10 秒，雨滴的网络约 1 秒。

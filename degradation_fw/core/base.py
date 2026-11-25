@@ -28,6 +28,7 @@ class Degradation:
     label: ClassVar[str] = ""         # display name in the GUI (English)
     description: ClassVar[str] = ""   # one sentence (English), shown in the GUI
     scope: ClassVar[str] = ""         # "global" (whole image) or "local" (part of it), see SCOPES
+    deterministic: ClassVar[bool] = False  # True: rng is not used, the seed changes nothing (e.g. fog)
     params: ClassVar[dict[str, Param]] = {}
 
     # What it needs to run, checked by unavailable_reason(): if something is missing,

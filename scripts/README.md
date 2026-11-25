@@ -45,4 +45,7 @@ uv run python scripts/contamination_examples.py --image IMG.jpg --out OUT
 - 移到 `scripts/`：第三方代码通过 `use_third_party()` 加载，模型按 `third_party/weights.yaml` 找，不再要求在第三方目录下运行。
 - 水滴精确放置（[决策 0009](../doc/decisions/0009-droplet-exact-placement.md)）：网络只负责形状（总在正中央生成），再把整团水滴平移，使质心正好落在 `--droplet X Y`，裂成几块时一起平移；没画出水滴时重试，最多 20 次。
   用 `DropletGenerator` 的子类 `PlacedDropletGenerator` 实现，没有改 `third_party/`；平移的计算在 `degradation_fw/degradations/lens/placement.py`。
+- 水滴部分改为调用框架里的雨滴代码（`degradation_fw/degradations/lens/raindrop.py` 的 `render`、`placed_generator_class`），
+  脚本里不再有自己的一份（2026-11-25，和 [决策 0011](../doc/decisions/0011-extra-outputs-masks.md) 同一次改动）。改动前后，水滴、不透明、半透明、`--square` 的结果都逐像素相同。
+  框架里的用法见 [doc/degradations/raindrop.md](../doc/degradations/raindrop.md)：同样的位置、大小、种子，和这个脚本的结果完全相同。
   `--droplet-placement network` 回到原来的做法（结果和改动前逐像素一致）；`seed.json` 记下每块水滴的实际质心、平移量和网络调用次数。

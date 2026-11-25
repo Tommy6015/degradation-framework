@@ -40,7 +40,8 @@ degradation-framework/
 │   │   ├── weather/                  天气 / 大气
 │   │   │   └── fog.py                  雾：Clear2Fog 适配器 + 它自己注册的 `degfw fog` 命令（两者共用一份代码）
 │   │   └── lens/                     镜头污染
-│   │       └── placement.py            水滴的精确放置（水滴本身接入中，目前用 scripts/ 里的脚本运行）
+│   │       ├── raindrop.py             雨滴：camera_contamination_simulation 的水滴生成器，输出结果和 mask
+│   │       └── placement.py            水滴的精确放置
 │   │
 │   ├── datasets/                   数据集读取（现在：TUMTraf 的点云和标定，供 degfw fog --lidar）
 │   ├── gui/                        界面（Gradio，全英文）：app.py 是布局，logic.py 是它做的事
@@ -85,7 +86,8 @@ degradation-framework/
 | 退化 | 说明 | 详细用法 |
 |---|---|---|
 | `fog` | 雾：Clear2Fog（Depth Pro 景深 + 大气散射），有自己的命令 `uv run degfw fog -i 输入 -o 输出 -v 100`；有 LiDAR 点云时加 `--lidar` 校正景深。`degfw run fog`、配置文件用的是同一份代码，结果相同 | [doc/degradations/fog.md](doc/degradations/fog.md) |
-| 镜头污染 | 还没接入框架，目前用 `scripts/contamination_examples.py` 单独运行 | [scripts/README.md](scripts/README.md) |
+| `raindrop` | 镜头上的雨滴：网络画出形状，按指定位置精确放置；每张图另有 `<名字>_mask.png`。和污染脚本的水滴用同一份代码 | [doc/degradations/raindrop.md](doc/degradations/raindrop.md) |
+| 不透明 / 半透明污渍 | 还没接入框架，用 `scripts/contamination_examples.py` 单独运行 | [scripts/README.md](scripts/README.md) |
 
 ## 添加一种退化
 

@@ -9,7 +9,8 @@ A pipeline config looks like (YAML / JSON / dict)::
 
 Every step gets the image and a Context (core/context.py): the source file, all input
 files of the run, a dict shared by all images of the run, and an info dict whose
-content is recorded in the image's .json (decision 0010).
+content is recorded in the image's .json (decision 0010). A step can also return extra
+images, e.g. a mask; they are saved next to the result as <name>_mask.png (decision 0011).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import yaml
 
 from . import registry
 from .context import Context
-from .io import list_images, load_image, save_image, unique_stems
+from .io import list_images, load_image, save_extra, save_image, unique_stems
 
 
 def image_seed(seed: int, rel_path: str | Path) -> int:
@@ -75,8 +76,8 @@ class Pipeline:
 
     # ---- running ------------------------------------------------------
     def run(self, image: np.ndarray, seed: int | None = None, source: Path | None = None,
-            batch: tuple[Path, ...] = (), shared: dict[int, dict] | None = None
-            ) -> tuple[np.ndarray, dict[str, Any]]:
+            batch: tuple[Path, ...] = (), shared: dict[int, dict] | None = None,
+            outputs: dict[str, tuple[int, np.ndarray]] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
         """Apply all steps. Returns (image, metadata) where metadata records
         the fully resolved params and the seed, enough to reproduce the result, and per
         step what the degradation recorded in its context ("info", if anything).
@@ -84,7 +85,10 @@ class Pipeline:
         source, batch: the image's file and all input files of the run, passed on in
         each step's Context; leave them out for an image in memory. shared: the run's
         state, {step index: dict}; run_folder passes the same one for all images, so
-        what a step computes once per run is reused (None = a new, empty one)."""
+        what a step computes once per run is reused (None = a new, empty one).
+        outputs: if given, filled with the steps' extra images (Context.outputs) as
+        {name: (step index, image)}; a name that an earlier step already used gets the
+        step's number appended (mask, mask_2, ...)."""
         if seed is None:
             seed = self.seed if self.seed is not None else int(np.random.SeedSequence().entropy % 2**32)
         # One independent child stream per step: changing one step's params
@@ -99,18 +103,27 @@ class Pipeline:
             params = deg.resolve_params(step.params)
             context = Context(Path(source) if source is not None else None, batch, shared.setdefault(i, {}))
             out = deg(out, np.random.default_rng(ss), context, **params)
+            if outputs is not None:
+                for key, extra in context.outputs.items():
+                    outputs[key if key not in outputs else f"{key}_{i + 1}"] = (i, extra)
             applied.append({"name": step.name, "params": params, **({"info": context.info} if context.info else {})})
         return out, {"seed": seed, "steps": applied}
 
     def run_file(self, src: str | Path, dst: str | Path, seed: int | None = None,
                  batch: tuple[Path, ...] | None = None, shared: dict[int, dict] | None = None) -> dict[str, Any]:
-        """One image file -> dst (.png) and dst's .json. batch: all input files of the
-        run (default: just src); shared: the run's state (see run)."""
+        """One image file -> dst (.png) and dst's .json, plus the steps' extra images as
+        <dst name>_<name>.png (listed per step under "outputs" in the .json). batch: all
+        input files of the run (default: just src); shared: the run's state (see run)."""
         src = Path(src)
+        extras: dict[str, tuple[int, np.ndarray]] = {}
         out, meta = self.run(load_image(src), seed=seed, source=src,
-                             batch=(src,) if batch is None else batch, shared=shared)
+                             batch=(src,) if batch is None else batch, shared=shared, outputs=extras)
         dst = Path(dst)
         save_image(out, dst)
+        for key, (i, extra) in extras.items():
+            path = dst.with_name(f"{dst.stem}_{key}.png")
+            save_extra(extra, path)
+            meta["steps"][i].setdefault("outputs", {})[key] = path.name
         meta = {"source": str(src), **meta}
         dst.with_suffix(".json").write_text(json.dumps(meta, indent=2, ensure_ascii=False),
                                             encoding="utf-8")

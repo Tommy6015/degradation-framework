@@ -13,6 +13,14 @@ def _cases():
     return [pytest.param(n, marks=pytest.mark.slow) if get(n).requires_weights else n for n in available()]
 
 
+@pytest.fixture
+def image():
+    """A random 96 x 128 RGB image: large enough for the model-based degradations
+    (the raindrop generator blurs its shape with a 41 px kernel, so on much smaller
+    images no drop is left)."""
+    return np.random.default_rng(123).random((96, 128, 3), dtype=np.float32)
+
+
 @pytest.mark.parametrize("name", _cases())
 def test_every_degradation_follows_contract(name, image, usable):
     """Keeps shape / dtype / range and doesn't modify its input."""

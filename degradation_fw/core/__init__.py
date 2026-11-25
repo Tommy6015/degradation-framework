@@ -2,7 +2,7 @@
 
 base.py      Degradation base class (unified interface; requires_modules / requires_weights)
 context.py   what a degradation knows about the image besides its pixels (source, run, info)
-params.py    parameter types: Float / Int / Choice / Bool / Folder
+params.py    parameter types: Float / Int / Choice / Bool / Folder / Table
 registry.py  @register, get(), available(); register_command() for a degradation's own command
 pipeline.py  chain degradations, batch folders, save metadata
 io.py        image load / save / format conversion

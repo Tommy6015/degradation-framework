@@ -49,6 +49,14 @@ def save_image(img: np.ndarray, path: str | Path) -> None:
     Image.fromarray(to_uint8(img)).save(path)
 
 
+def save_extra(img: np.ndarray, path: str | Path) -> None:
+    """An extra output image such as a mask (Context.outputs): H x W (grey) or H x W x 3;
+    uint8 is saved as it is, float 0..1 scaled to 0..255 (rounded)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(img if img.dtype == np.uint8 else to_uint8(img)).save(path)
+
+
 def list_images(folder: str | Path) -> list[Path]:
     folder = Path(folder)
     return sorted(p for p in folder.rglob("*") if p.suffix.lower() in IMAGE_EXTS)

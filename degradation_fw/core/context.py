@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 
 @dataclass
 class Context:
@@ -27,9 +29,14 @@ class Context:
             not a parameter (e.g. fog: where the depth and the atmospheric light came
             from). Recorded in the image's .json under the step, key "info"; must be
             JSON-serialisable (plain int / float / str / list / dict).
+    outputs extra images of this image besides the result, by name, e.g. "mask" for the
+            area a local degradation changed (decision 0011): H x W (grey) or H x W x 3,
+            uint8 (kept as it is) or float in 0..1. run_file saves each as
+            <result name>_<name>.png next to the result and lists it in the .json.
     """
 
     source: Path | None = None
     batch: tuple[Path, ...] = ()
     shared: dict[str, Any] = field(default_factory=dict)
     info: dict[str, Any] = field(default_factory=dict)
+    outputs: dict[str, np.ndarray] = field(default_factory=dict)

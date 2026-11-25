@@ -24,7 +24,9 @@ def _cmd_list(args) -> None:
         print(f"{name}  -  {deg.label}  [{deg.scope}]")
         for key, spec in deg.params.items():
             extra = ""
-            if hasattr(spec, "min"):
+            if hasattr(spec, "columns"):
+                extra = f" rows of ({', '.join(spec.columns)})"
+            elif hasattr(spec, "min"):
                 extra = f" [{spec.min}, {spec.max}]"
             elif hasattr(spec, "choices"):
                 extra = f" {list(spec.choices)}"

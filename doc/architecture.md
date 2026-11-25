@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph L3["适配器 degradations/"]
         fog["weather/<br/>fog.py"]
-        lens["lens/<br/>placement.py"]
+        lens["lens/<br/>raindrop.py<br/>placement.py"]
     end
 
     subgraph L5["数据集读取 datasets/"]
@@ -80,7 +80,8 @@ flowchart TB
   只会让它自己的退化标为不可用（`degfw list` 写明原因），不影响其他部分。
 - **入口层**里没有具体退化的代码：`degfw run <名字>` 对所有退化通用；个别退化需要专门命令时自己注册（如 `degfw fog`）。
 - **数据集读取** `datasets/`：把某个数据集的文件和标定整理成框架通用的形式（如 `core/lidar.py` 的 `LidarView`）。现在只有 TUMTraf 的点云和标定，供 `degfw fog --lidar` 用（[决策 0008](decisions/0008-fog-lidar-depth-scale.md)）；M6 的数据集适配器接口也会放在这里。
-- 镜头污染目前只能通过 `scripts/contamination_examples.py` 运行，还没有接入框架。水滴的精确放置（[决策 0009](decisions/0009-droplet-exact-placement.md)）已经放在框架里（`degradations/lens/placement.py`），接入时复用。
+- 雨滴已经接入框架（`degradations/lens/raindrop.py`；精确放置在 `placement.py`，[决策 0009](decisions/0009-droplet-exact-placement.md)）。
+  污染脚本 `scripts/contamination_examples.py` 的水滴部分调用同一份代码；不透明和半透明污渍还只能用这个脚本运行。
 
 ### 各模块的依赖明细
 
@@ -92,17 +93,18 @@ flowchart TB
 | `__main__.py` | cli | |
 | `cli.py` | core.registry、core.pipeline；用到时：core.weights、gui.app | |
 | `gui/app.py` | gui.logic、core.registry、core.base、core.io、core.params | 界面布局；需要 gradio |
-| `gui/logic.py` | core.registry、core.base、core.io、core.pipeline | 界面做的事（菜单、检查文件夹、预览、生成）；不需要 gradio |
+| `gui/logic.py` | core.registry、core.base、core.io、core.params、core.pipeline | 界面做的事（菜单、检查文件夹、预览、生成）；不需要 gradio |
 | `core/pipeline.py` | core.registry、core.io、core.context | |
 | `core/registry.py` | core.base；第一次查询时：degradations | |
 | `core/base.py` | core.params、core.context；用到时：core.weights | |
 | `core/weights.py` | core.paths | 读 `third_party/weights.yaml` |
 | `core/io.py`、`core/params.py`、`core/paths.py`、`core/lidar.py`、`core/context.py` | 无 | |
 | `datasets/tumtraf.py` | core.lidar | 读 TUMTraf 的 OpenLABEL 标注和点云文件名 |
-| `degradations/__init__.py` | weather.fog | 导入即注册 |
+| `degradations/__init__.py` | weather.fog、lens.raindrop | 导入即注册，按光线经过的顺序 |
 | `degradations/weather/fog.py` | core.base、core.params、core.registry、core.io、core.paths、core.weights、core.lidar；用到时：Clear2Fog、datasets.tumtraf | |
+| `degradations/lens/raindrop.py` | core.base、core.io、core.params、core.paths、core.registry、core.weights、degradations.lens.placement；用到时：camera_contamination_simulation | 雨滴，输出结果和 mask |
 | `degradations/lens/placement.py` | 无 | 水滴的精确放置，只用 numpy |
-| `scripts/contamination_examples.py` | core.paths、core.weights、degradations.lens.placement；camera_contamination_simulation | |
+| `scripts/contamination_examples.py` | core.paths、core.weights、degradations.lens.raindrop；camera_contamination_simulation | 水滴和框架用同一份代码 |
 
 核对时用：`grep -rnE "^\s*from (\.|degradation_fw)" degradation_fw scripts`
 
@@ -132,6 +134,10 @@ classDiagram
         «param» lidar: Folder
     }
     Degradation <|-- Fog
+    class Raindrop {
+        «param» spots: Table
+    }
+    Degradation <|-- Raindrop
 
     class Context {
         <<dataclass>>
@@ -139,6 +145,7 @@ classDiagram
         +batch: tuple
         +shared: dict
         +info: dict
+        +outputs: dict
     }
     Degradation ..> Context : apply()
 
@@ -153,6 +160,7 @@ classDiagram
     Param <|-- Choice
     Param <|-- Bool
     Param <|-- Folder
+    Param <|-- Table
     Degradation "1" o-- "*" Param : params
 
     class Pipeline {
@@ -360,6 +368,8 @@ data/input/                     outputs/run1/
 ```
 
 - 输出保持输入的子文件夹结构；同一个文件夹里主名相同的图（`a.jpg` 和 `a.png`）输出为 `a.png` 和 `a_2.png`（[决策 0005](decisions/0005-output-name-collisions.md)）。
+- 有额外输出的退化（雨滴的 mask），每张结果旁边还有 `<名字>_mask.png`，比如 `cam1/0001_mask.png`；
+  文件名记在 `.json` 里这一步的 `outputs` 下（[决策 0011](decisions/0011-extra-outputs-masks.md)）。
 - 每张图旁边的 `.json` 记着重做这张图需要的全部信息。配置的种子是 0 时，`cam1/0001.jpg` 的种子就是下面这个值：
 
 ```json
@@ -421,7 +431,8 @@ outputs/fog/
 - **只处理图片，不读目标标注，也不处理序列**（雾可以额外读 TUMTraf 的点云和标定，见 3.2）：各种数据集的序列和标注怎么经数据集适配器读入、怎么跟着退化后的图片一起输出，
   是 M6 的事（第一个示例是 TUMTraf A9）；
   序列里各帧的退化保持一致是 M3 的事（见 [roadmap.md](roadmap.md)、[requirements.md](requirements.md) 的 F1、F6、F8）。
-- **退化只能输出一张图**：镜头污染的 mask 还输出不了，这是 M3 要先决定的接口问题。
+- **一张图只能出一个版本**：同一张输入用不同参数各出一个结果，还要分别跑几次；这是 M3 的接口问题（决策 0007）。
+  mask 已经可以输出（[决策 0011](decisions/0011-extra-outputs-masks.md)）。
 
 ## 5. 贯穿各模块的约定
 
@@ -430,6 +441,7 @@ outputs/fog/
 | 图像 | `float32`、`H x W x 3`、RGB、`[0, 1]`；读图时按 EXIF 转正，输出不带方向标记 | `core/io.py`、[决策 0004](decisions/0004-exif-orientation.md) |
 | 随机数 | 退化只能用传入的 `rng`；每个步骤一个独立随机流；批量时每张图的种子由（种子, 相对路径）算出 | `core/pipeline.py`、[决策 0003](decisions/0003-folder-seeds.md) |
 | 元数据 | 每张结果旁一个同名 `.json`：来源、种子、每步的完整参数和 `info`；同名输出加 `_2` | `core/pipeline.py`、[决策 0005](decisions/0005-output-name-collisions.md) |
+| 额外输出 | 退化把 mask 之类的图放进 `context.outputs`，框架存成 `<名字>_<键>.png`，文件名记进 `.json` | `core/context.py`、`core/pipeline.py`、[决策 0011](decisions/0011-extra-outputs-masks.md) |
 | 来源信息 | 退化通过 `context` 拿到像素以外的信息：来源文件、整批输入、整次运行共用的 `shared`；写进 `context.info` 的内容记进 `.json` | `core/context.py`、[决策 0010](decisions/0010-context-one-fog-code.md) |
 | 注册 | `degradations/__init__.py` 导入即注册；适配器文件开头不加载重依赖 | `core/registry.py`、`degradations/_template.py` |
 | 第三方代码 | 只复制需要的文件到 `third_party/`，只在这里维护；加载、依赖组、权重清单的约定 | [决策 0001](decisions/0001-third-party-vendoring.md)、[决策 0002](decisions/0002-third-party-integration.md) |
