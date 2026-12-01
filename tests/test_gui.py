@@ -40,7 +40,8 @@ def test_gui_lists_every_degradation_under_its_scope():
     labels = list(texts(build_app()))
     for expected in ("1 · Input folder", "2 · Output folder", "3 · Type of degradation", "4 · Degradation",
                      "6 · Preview: image", "7 · Generate", "Visibility (m)  [5–2000]", "LiDAR folder (optional)",
-                     "Drops (one row each)", "Seed", "Mask"):
+                     "Mode", "Drops (spots mode, one row each)", "Coverage (coverage mode)",
+                     "Layout seed (coverage mode)  [0–2147483647]", "Seed", "Mask", "Covered area"):
         assert expected in labels, expected
 
 

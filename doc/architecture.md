@@ -102,7 +102,7 @@ flowchart TB
 | `datasets/tumtraf.py` | core.lidar | 读 TUMTraf 的 OpenLABEL 标注和点云文件名 |
 | `degradations/__init__.py` | weather.fog、lens.raindrop | 导入即注册，按光线经过的顺序 |
 | `degradations/weather/fog.py` | core.base、core.params、core.registry、core.io、core.paths、core.weights、core.lidar；用到时：Clear2Fog、datasets.tumtraf | |
-| `degradations/lens/raindrop.py` | core.base、core.io、core.params、core.paths、core.registry、core.weights、degradations.lens.placement；用到时：camera_contamination_simulation | 雨滴，输出结果和 mask |
+| `degradations/lens/raindrop.py` | core.base、core.io、core.params、core.paths、core.registry、core.weights、degradations.lens.placement；用到时：camera_contamination_simulation | 雨滴，输出结果、mask 和覆盖区域 |
 | `degradations/lens/placement.py` | 无 | 水滴的精确放置，只用 numpy |
 | `scripts/contamination_examples.py` | core.paths、core.weights、degradations.lens.raindrop；camera_contamination_simulation | 水滴和框架用同一份代码 |
 
@@ -368,7 +368,7 @@ data/input/                     outputs/run1/
 ```
 
 - 输出保持输入的子文件夹结构；同一个文件夹里主名相同的图（`a.jpg` 和 `a.png`）输出为 `a.png` 和 `a_2.png`（[决策 0005](decisions/0005-output-name-collisions.md)）。
-- 有额外输出的退化（雨滴的 mask），每张结果旁边还有 `<名字>_mask.png`，比如 `cam1/0001_mask.png`；
+- 有额外输出的退化（雨滴的 mask 和覆盖区域），每张结果旁边还有 `<名字>_mask.png`、`<名字>_covered.png`，比如 `cam1/0001_mask.png`；
   文件名记在 `.json` 里这一步的 `outputs` 下（[决策 0011](decisions/0011-extra-outputs-masks.md)）。
 - 每张图旁边的 `.json` 记着重做这张图需要的全部信息。配置的种子是 0 时，`cam1/0001.jpg` 的种子就是下面这个值：
 

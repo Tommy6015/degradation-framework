@@ -129,6 +129,7 @@ def build_app() -> gr.Blocks:
             original = gr.Image(label="Original", type="numpy", interactive=False)
             result = gr.Image(label="Result", type="numpy", interactive=False, format="png")
             mask = gr.Image(label="Mask", type="numpy", interactive=False, format="png", visible=False)
+            covered = gr.Image(label="Covered area", type="numpy", interactive=False, format="png", visible=False)
         preview_msg = gr.Markdown()
 
         # ---- 7: generate ------------------------------------------------------------
@@ -175,9 +176,10 @@ def build_app() -> gr.Blocks:
                 shown = logic.preview(name, params_of(name, values), folder, relative, seed=seed_value or 0)
             except (ValueError, FileNotFoundError, RuntimeError) as e:
                 raise gr.Error(str(e)) from None
-            extra = shown.extras.get("mask")
+            extra, area = shown.extras.get("mask"), shown.extras.get("covered")
             return (to_uint8(shown.original), to_uint8(shown.result),
                     gr.update(value=extra, visible=extra is not None),
+                    gr.update(value=area, visible=area is not None),
                     f"{relative}: {shown.notes} ({shown.seconds:.1f} s)")
 
         def on_generate(name, folder, output, seed_value, *values, progress=gr.Progress()):
@@ -203,7 +205,7 @@ def build_app() -> gr.Blocks:
         scope.change(on_scope, scope, [degradation, deg_msg, seed, *panels.values()])
         degradation.change(on_degradation, degradation, [deg_msg, seed, *panels.values()])
         preview_btn.click(on_preview, [degradation, in_dir, pick, seed, *controls],
-                          [original, result, mask, preview_msg])
+                          [original, result, mask, covered, preview_msg])
         generate_btn.click(on_generate, [degradation, in_dir, out_dir, seed, *controls], [summary, table])
 
     return app

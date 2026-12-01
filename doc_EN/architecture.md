@@ -102,7 +102,7 @@ Labels on the arrows: «use» = calls / inherits from the layer below; «import�
 | `datasets/tumtraf.py` | core.lidar | Reads TUMTraf OpenLABEL labels and point cloud file names |
 | `degradations/__init__.py` | weather.fog, lens.raindrop | Importing registers them, in the order of the light's path |
 | `degradations/weather/fog.py` | core.base, core.params, core.registry, core.io, core.paths, core.weights, core.lidar; when needed: Clear2Fog, datasets.tumtraf | |
-| `degradations/lens/raindrop.py` | core.base, core.io, core.params, core.paths, core.registry, core.weights, degradations.lens.placement; when needed: camera_contamination_simulation | Raindrops; outputs the result and a mask |
+| `degradations/lens/raindrop.py` | core.base, core.io, core.params, core.paths, core.registry, core.weights, degradations.lens.placement; when needed: camera_contamination_simulation | Raindrops; outputs the result, a mask and the covered area |
 | `degradations/lens/placement.py` | none | Exact placement of water drops, numpy only |
 | `scripts/contamination_examples.py` | core.paths, core.weights, degradations.lens.raindrop; camera_contamination_simulation | Water drops: the same code as the framework |
 
@@ -368,7 +368,7 @@ data/input/                     outputs/run1/
 ```
 
 - The output keeps the input's subfolder structure; images with the same stem in one folder (`a.jpg` and `a.png`) become `a.png` and `a_2.png` ([decision 0005](decisions/0005-output-name-collisions.md)).
-- Degradations with extra outputs (the raindrop's mask) also write `<name>_mask.png` next to each result, e.g. `cam1/0001_mask.png`;
+- Degradations with extra outputs (the raindrop's mask and covered area) also write `<name>_mask.png` and `<name>_covered.png` next to each result, e.g. `cam1/0001_mask.png`;
   the file names are listed under the step's `outputs` in the `.json` ([decision 0011](decisions/0011-extra-outputs-masks.md)).
 - The `.json` next to each image holds everything needed to redo it. With seed 0 in the configuration, the seed of `cam1/0001.jpg` is this value:
 

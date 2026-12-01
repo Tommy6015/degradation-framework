@@ -42,7 +42,7 @@ def test_table_rows_from_the_gui():
     """Rows just added in the GUI are empty: they are dropped; the rest is checked as usual."""
     assert logic.table_rows([[0.3, 0.4, 0.2], [None, None, None], ["", " ", float("nan")]]) == [[0.3, 0.4, 0.2]]
     assert logic.table_rows({"data": [[0.1, 0.2, 0.3]], "headers": ["x", "y", "size"]}) == [[0.1, 0.2, 0.3]]
-    assert logic.resolve("raindrop", {"spots": [[0.3, 0.4, 0.2], [None, None, None]]}) == {"spots": [[0.3, 0.4, 0.2]]}
+    assert logic.resolve("raindrop", {"spots": [[0.3, 0.4, 0.2], [None, None, None]]})["spots"] == [[0.3, 0.4, 0.2]]
     with pytest.raises(ValueError, match="raindrop.spots: row 1: y"):
         logic.resolve("raindrop", {"spots": [[0.3, 1.4, 0.2]]})
     with pytest.raises(ValueError, match="at least 1 row"):

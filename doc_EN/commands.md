@@ -234,6 +234,43 @@ uv run python scripts/contamination_examples.py $drops --image $src --out "$out\
   or Local in the GUI. Each result gets `<name>_mask.png`; each image's seed is recorded as `info.seed` in its `.json`;
   given to the script as `--seed`, it gives pixel-identical `droplet.png` and `droplet_mask.png`.
 
+#### Raindrops by coverage (framework only)
+
+Give only the intensity (coverage): random drops of different positions and sizes are generated until that share of the image is covered.
+All images of the input folder share one layout, suitable for all frames of a video ([decision 0012](decisions/0012-raindrop-coverage.md)).
+
+```powershell
+# 30 % covered, default size range 0.05–0.2
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p mode=coverage coverage=0.3
+
+# own size range, tolerance widened to ±1 percentage point, another layout
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p mode=coverage coverage=0.5 size_min=0.03 size_max=0.1 tolerance=0.01 layout_seed=7
+```
+
+Coverage and size range entered at run time:
+
+```powershell
+$c  = Read-Host "Coverage (0.01-0.95, e.g. 0.3)"
+$sz = Read-Host "Size range: smallest largest (empty = default 0.05 0.2)"
+$p = @("mode=coverage", "coverage=$c")
+if ($sz.Trim()) { $min, $max = $sz.Trim() -split '\s+'; $p += "size_min=$min"; $p += "size_max=$max" }
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p $p
+```
+
+- **How coverage is counted:** a pixel is covered where the drops make up at least 0.1 of it (blending weight): the visible soft edges are included, the invisible faint tail is not.
+  It does not depend on the image content, so it is the same in every frame of a video.
+- **Checking it:** each image also gets `<name>_covered.png`, 255 where covered and 0 elsewhere. The share of 255 is exactly `info.coverage` in the `.json`.
+- **Tolerance:** ±0.5 percentage points by default (rounded to a whole percent it is the target); `tolerance=0.01` widens it to ±1, at most 0.02.
+- **Size range:**
+  - `size_min`, `size_max` relative to the longer image side, default 0.05–0.2; small drops are drawn more often;
+  - close to the target only smaller drops are drawn, never below `size_min`.
+  - With the default range there are few drops: 50 % takes about 7–9, 80 % about 17. For many small drops, lower `size_max`.
+- **One layout:**
+  - The layout depends only on coverage, size range, tolerance, `layout_seed` and image size. A rerun with the same parameters, another batch, the GUI preview: all give the same layout; `--seed` does not affect it.
+  - Images of another size get their own layout, and the terminal says so.
+- **Time (1920×1200):** planning once at the start of a run, 0.3–4 s; then 0.5 s (5 %) to 4.6 s (80 %) per image.
+- **Spots mode measures coverage too:** the default spots mode gives unchanged results; the `.json` also records `coverage`, and `_covered.png` is written.
+
 ### 5.3 Opaque soiling: `--opaque`
 
 Fixed values:
@@ -318,6 +355,7 @@ Three things to watch out for:
 | A degradation shows `UNAVAILABLE` in `degfw list` | The reason follows: for a missing Python package run `uv sync`; for missing weights run `uv run degfw weights --download` |
 | The contamination script says `no images found` | The image format is not supported (formats in 5.1), or the images are in subfolders and `--recursive` is missing |
 | The contamination script says something like `x and y must be in 0..1, size in (0, 1]` | A value is out of range; correct it as the message says. No image is generated in this case |
+| Raindrops say `coverage … not reached` | Coverage mode cannot reach "target ± tolerance": widen `tolerance`, lower `size_min`, or lower `coverage`. On images much smaller than 960 px the network draws no drops, which also gives this message |
 | The contamination script says `the network drew no droplet in 20 attempts` | The water drop's SIZE is too small for the network; use a larger SIZE. This image is not generated, the others are processed as usual |
 | `degfw gui` says `GUI not installed` | Start it with `uv run --extra gui degfw gui`, which installs gradio first |
 | Fog is very slow (about 20 seconds per image) | `--fp16` is missing, see section 4 |
@@ -343,13 +381,16 @@ uv run --extra gui degfw gui
   4. **Degradation:** choose one degradation of this type. Global has Fog (Clear2Fog), Local has Raindrops on the lens.
   5. **Parameters:**
      - **Fog:** Visibility (m), Half precision (fp16) and LiDAR folder (optional), as explained in section 4.
-     - **Raindrops:** a table, one row per drop, columns x, y, size, as explained in 5.1. To add or delete a row: click a cell, open its menu (⋮)
-       and choose *Add row below* or *Delete row*. Empty rows are ignored.
+     - **Raindrops:** choose the Mode first.
+       - **spots:** a table, one row per drop, columns x, y, size, as explained in 5.1. To add or delete a row: click a cell, open its menu (⋮)
+         and choose *Add row below* or *Delete row*. Empty rows are ignored.
+       - **coverage:** fill in Coverage, Smallest / Largest drop size (the size range), Coverage tolerance and Layout seed,
+         as explained in "Raindrops by coverage" in 5.2. The table is not used then.
      - **Seed:** shown only for degradations with randomness (raindrops). The same seed gives the same results; each image's seed is derived from it and the image's path.
-  6. **Preview:** choose one input image and click Preview: original on the left, result in the middle; for raindrops also the mask on the right. The line below is the image's record:
-     for fog where depth and atmospheric light came from, for raindrops how many drops, zoom-in or zoom-out, and the seed used.
+  6. **Preview:** choose one input image and click Preview: original on the left, result in the middle; for raindrops also the mask and the covered area (Covered area) on the right.
+     The line below is the image's record: for fog where depth and atmospheric light came from; for raindrops how many drops, zoom-in or zoom-out, the seed used and the coverage.
   7. **Generate:** processes the whole input folder, with a progress bar. When done, it shows the time taken and one line per image.
-- **Exactly the same results as on the command line:** as with `degfw run`, a `.png` and a `.json` per image, for raindrops also `<name>_mask.png`, plus one `pipeline.yaml` in the output folder.
+- **Exactly the same results as on the command line:** as with `degfw run`, a `.png` and a `.json` per image, for raindrops also `<name>_mask.png` and `<name>_covered.png`, plus one `pipeline.yaml` in the output folder.
   To repeat the run: `uv run degfw apply -c "<output folder>\pipeline.yaml" -i <input folder> -o <another folder>`.
 - **The preview is pixel for pixel the generated image:** the preview also takes the whole input folder as the batch. Images without sky use the batch-average atmospheric light,
   so the first preview of such an image computes the whole batch first and takes longer.

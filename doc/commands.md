@@ -234,6 +234,43 @@ uv run python scripts/contamination_examples.py $drops --image $src --out "$out\
   或者在界面里选 Local。结果旁边有 `<名字>_mask.png`；每张图的种子记在 `.json` 的 `info.seed` 里，
   拿它给脚本 `--seed`，得到的 `droplet.png` 和 `droplet_mask.png` 逐像素相同。
 
+#### 按覆盖率生成雨滴（只在框架里）
+
+只给强度（覆盖率），自动随机生成一批位置、大小各异的雨滴，直到画面被覆盖到这个比例。
+输入文件夹里的所有图共用同一个布局，适合一段视频的所有帧（[决策 0012](decisions/0012-raindrop-coverage.md)）。
+
+```powershell
+# 覆盖 30%，默认大小范围 0.05–0.2
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p mode=coverage coverage=0.3
+
+# 自己定大小范围，容差放宽到 ±1 个百分点，换一个布局
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p mode=coverage coverage=0.5 size_min=0.03 size_max=0.1 tolerance=0.01 layout_seed=7
+```
+
+运行时再输入覆盖率和大小范围：
+
+```powershell
+$c  = Read-Host "覆盖率（0.01–0.95，如 0.3）"
+$sz = Read-Host "大小范围：最小 最大（直接回车 = 默认 0.05 0.2）"
+$p = @("mode=coverage", "coverage=$c")
+if ($sz.Trim()) { $min, $max = $sz.Trim() -split '\s+'; $p += "size_min=$min"; $p += "size_max=$max" }
+uv run degfw run raindrop -i $src -o "$out\Raindrop_coverage\$tag" -p $p
+```
+
+- **覆盖率怎么算：** 雨滴在一个像素里占的比例（混合权重）≥ 0.1 的像素算被覆盖：包括看得见的软边，不包括看不出来的拖尾。
+  和画面内容无关，所以视频的每一帧都一样。
+- **核对：** 每张图另存 `<名字>_covered.png`，被覆盖的像素是 255，其他是 0。255 所占的比例就是 `.json` 里的 `info.coverage`，完全相同。
+- **容差：** 默认 ±0.5 个百分点（四舍五入到整数就是目标）；`tolerance=0.01` 放宽到 ±1，最大 0.02。
+- **大小范围：**
+  - `size_min`、`size_max` 按图像长边的比例，默认 0.05–0.2，小雨滴抽得更多；
+  - 快达到目标时，只抽更小的雨滴，但不会小于 `size_min`。
+  - 默认范围下雨滴不多：50% 约 7–9 滴，80% 约 17 滴。想要多而小的雨滴，把 `size_max` 调小。
+- **同一个布局：**
+  - 布局只由覆盖率、大小范围、容差、`layout_seed` 和图像尺寸决定。同样的参数再跑一次、换一批图、在界面里预览，都是同一个布局；`--seed` 不影响它。
+  - 尺寸不同的图各自一个布局，终端会提示。
+- **耗时（1920×1200）：** 每次运行开始时规划一次，0.3–4 秒；之后每张图渲染 0.5 秒（5%）到 4.6 秒（80%）。
+- **手动模式也量覆盖率：** 默认的 spots 模式结果不变，`.json` 里多记一个 `coverage`，也有 `_covered.png`。
+
 ### 5.3 不透明污渍：`--opaque`
 
 固定写法：
@@ -318,6 +355,7 @@ uv run python scripts/contamination_examples.py $a --image $src --out "$out\Semi
 | `degfw list` 里某个退化显示 `UNAVAILABLE` | 后面写了原因：缺 Python 包就运行 `uv sync`；缺权重就运行 `uv run degfw weights --download` |
 | 污染脚本提示 `no images found` | 图片格式不支持（支持的格式见 5.1），或者图在子文件夹里、忘了加 `--recursive` |
 | 污染脚本提示 `x and y must be in 0..1, size in (0, 1]` 之类 | 数值超出范围，按提示改；这时不会生成任何图 |
+| 雨滴提示 `coverage … not reached` | 覆盖率模式凑不到"目标 ± 容差"：放宽 `tolerance`、调小 `size_min`，或者降低 `coverage`。图太小时（远小于 960 像素）网络画不出雨滴，也会这样提示 |
 | 污染脚本提示 `the network drew no droplet in 20 attempts` | 水滴的 SIZE 太小，网络画不出来；把 SIZE 调大。这张图不生成，其他图照常处理 |
 | `degfw gui` 提示 `GUI not installed` | 用 `uv run --extra gui degfw gui` 启动，会先装好 gradio |
 | 雾跑得很慢（每张约 20 秒） | 没加 `--fp16`，见第 4 节 |
@@ -343,13 +381,16 @@ uv run --extra gui degfw gui
   4. **Degradation：** 在这一类里选一种退化。Global 下是 Fog (Clear2Fog)，Local 下是 Raindrops on the lens。
   5. **Parameters：**
      - **雾：** Visibility (m)、Half precision (fp16) 和 LiDAR folder (optional)，含义见第 4 节。
-     - **雨滴：** 一张表，一行一滴水，三列是 x、y、size，含义见 5.1。加一行或删一行：点一个单元格，打开它的菜单（⋮），
-       选 *Add row below* 或 *Delete row*。空行会被忽略。
+     - **雨滴：** 先选 Mode。
+       - **spots：** 一张表，一行一滴水，三列是 x、y、size，含义见 5.1。加一行或删一行：点一个单元格，打开它的菜单（⋮），
+         选 *Add row below* 或 *Delete row*。空行会被忽略。
+       - **coverage：** 填 Coverage（覆盖率）、Smallest / Largest drop size（大小范围）、Coverage tolerance（容差）、Layout seed（布局种子），
+         含义见 5.2 的"按覆盖率生成雨滴"。这时表不用。
      - **Seed：** 只在有随机性的退化（雨滴）下显示。同样的种子得到同样的结果；每张图的种子由它和图片的路径算出。
-  6. **Preview：** 从输入里选一张图，点 Preview：左边是原图，中间是结果；雨滴还会在右边显示 mask。下面一行写这张图的记录：
-     雾是景深和大气光从哪来，雨滴是几滴、放大型还是缩小型、用的种子。
+  6. **Preview：** 从输入里选一张图，点 Preview：左边是原图，中间是结果；雨滴还会在右边显示 mask 和覆盖区域（Covered area）。
+     下面一行写这张图的记录：雾是景深和大气光从哪来；雨滴是几滴、放大型还是缩小型、用的种子和覆盖率。
   7. **Generate：** 处理整个输入文件夹，带进度条。完成后显示用时，每张图一行说明。
-- **结果和命令行完全一样：** 和 `degfw run` 一样，每张图一个 `.png` 加一个 `.json`，雨滴还有 `<名字>_mask.png`，输出文件夹里另有一份 `pipeline.yaml`。
+- **结果和命令行完全一样：** 和 `degfw run` 一样，每张图一个 `.png` 加一个 `.json`，雨滴还有 `<名字>_mask.png` 和 `<名字>_covered.png`，输出文件夹里另有一份 `pipeline.yaml`。
   要重做一遍：`uv run degfw apply -c "<输出文件夹>\pipeline.yaml" -i <输入文件夹> -o <另一个文件夹>`。
 - **预览和正式生成的那张逐像素相同：** 预览也把整个输入文件夹当作同一批。没有天空的图要用整批的平均大气光，
   所以预览这样一张图时，第一次要先把整批算一遍，会慢一些。
